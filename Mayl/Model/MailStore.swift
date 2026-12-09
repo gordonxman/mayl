@@ -502,6 +502,7 @@ final class MailStore {
                     listCache[inbox] = r.messages
                     if let i = folders.firstIndex(where: { $0.name == inbox }) { folders[i].total = r.total }
                     updateBadge()
+                    downloadWhole(inbox)
                 }
                 await listTask?.value
                 setFolders(try await service.loadFolders())
@@ -557,6 +558,8 @@ final class MailStore {
                 listCache[folder] = r.messages
                 if let i = folders.firstIndex(where: { $0.name == folder }) { folders[i].total = r.total }
                 updateBadge()
+                // Previews are in: now the whole messages, so they open with no wait
+                downloadWhole(folder)
                 selection = selection.filter { uid in r.messages.contains { $0.uid == uid } }
             } catch {
                 if !Task.isCancelled && !quiet { report(error) }
@@ -590,6 +593,19 @@ final class MailStore {
             total = saved?.total ?? 0
         }
         loadList()
+    }
+
+    /// Fetches the whole messages listed in a mailbox in the background, newest first (all
+    /// of them for the Inbox; Spam's are left until opened).
+    private func downloadWhole(_ folder: String) {
+        guard let service, folders.first(where: { $0.name == folder })?.role != .junk else { return }
+        let inbox = folders.first { $0.role == .inbox }?.name ?? "INBOX"
+        let newest = folder == inbox ? nil : limit
+        Task {
+            let show = Task { try await Task.sleep(nanoseconds: 700_000_000); downloading = true }
+            defer { show.cancel(); downloading = false }
+            _ = try? await service.download(folder, newest: newest)
+        }
     }
 
     /// Fetches whole Inbox messages in the background, so they open at once, even offline.

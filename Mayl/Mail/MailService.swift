@@ -23,6 +23,8 @@ actor MailService {
     nonisolated let disk: MailCache
     private(set) var folders: [Folder] = []
     private var downloading = false
+    private var wanted: [(folder: String, newest: Int?)] = []
+    private var restart = false
 
     private struct Cached {
         var summary: MessageSummary
@@ -254,7 +256,6 @@ actor MailService {
 
     // MARK: Downloading
 
-    /// Downloads every Inbox message we don't have whole yet (newest first, skipping very
     /// Who you write to most: reads the headers of your latest `limit` sent messages and
     /// counts each To, Cc and Bcc address.
     func sentRecipientCounts(limit: Int = 500) async throws -> [String: Int] {
@@ -276,37 +277,50 @@ actor MailService {
         return counts
     }
 
-    /// large ones), so they open instantly and are there after a restart. Returns how many
-    /// were downloaded; does nothing if already running.
+    /// Downloads every Inbox message we don't have whole yet (newest first, skipping very
+    /// large ones), so they open instantly and are there after a restart.
     func downloadInbox() async throws -> Int {
-        guard !downloading, let inbox = folderName(for: .inbox) else { return 0 }
+        guard let inbox = folderName(for: .inbox) else { return 0 }
+        return try await download(inbox)
+    }
+
+    /// Downloads whole messages in a mailbox (the newest `newest`, or all), newest first,
+    /// skipping big ones. A mailbox asked for while a download runs goes first, and the
+    /// running one picks up new mail between batches, so the latest is never kept waiting.
+    @discardableResult
+    func download(_ folder: String, newest: Int? = nil) async throws -> Int {
+        wanted.removeAll { $0.folder == folder }
+        wanted.insert((folder, newest), at: 0)
+        restart = true
+        guard !downloading else { return 0 }
         downloading = true
         defer { downloading = false }
-        let (validity, uids) = try await downloads.uids(in: inbox)
-        let needed = uids.reversed().filter { !disk.hasFull(inbox, validity: validity, uid: $0) }
-        guard !needed.isEmpty else { return 0 }
-        var sizes: [Int: Int] = [:]
-        for chunk in stride(from: 0, to: needed.count, by: 500).map({ Array(needed[$0..<min($0 + 500, needed.count)]) }) {
-            sizes.merge(try await downloads.sizes(chunk, in: inbox)) { a, _ in a }
-        }
-        let todo = needed.filter { (sizes[$0] ?? 0) <= downloadLimit }
         var done = 0
-        var batch: [Int] = [], bytes = 0
-        func flush() async throws {
-            guard !batch.isEmpty else { return }
-            for m in try await downloads.fetchFull(batch, in: inbox) {
-                if let body = m.body { disk.save(body, folder: inbox, validity: validity, uid: m.uid, full: true) }
+        while let job = wanted.first {
+            restart = false
+            let (validity, all) = try await downloads.uids(in: job.folder)
+            let uids = job.newest.map { Array(all.suffix($0)) } ?? all
+            let needed = uids.reversed().filter { !disk.hasFull(job.folder, validity: validity, uid: $0) }
+            var sizes: [Int: Int] = [:]
+            for chunk in stride(from: 0, to: needed.count, by: 500).map({ Array(needed[$0..<min($0 + 500, needed.count)]) }) {
+                sizes.merge(try await downloads.sizes(chunk, in: job.folder)) { a, _ in a }
             }
-            done += batch.count
-            batch.removeAll()
-            bytes = 0
+            let todo = needed.filter { (sizes[$0] ?? 0) <= downloadLimit }
+            var batch: [Int] = [], bytes = 0, interrupted = false
+            for (n, uid) in todo.enumerated() {
+                batch.append(uid)
+                bytes += sizes[uid] ?? 0
+                guard batch.count >= 25 || bytes >= 4_000_000 || n == todo.count - 1 else { continue }
+                for m in try await downloads.fetchFull(batch, in: job.folder) {
+                    if let body = m.body { disk.save(body, folder: job.folder, validity: validity, uid: m.uid, full: true) }
+                }
+                done += batch.count
+                batch.removeAll()
+                bytes = 0
+                if restart { interrupted = true; break }   // new mail, or another mailbox opened
+            }
+            if !interrupted { wanted.removeAll { $0.folder == job.folder && $0.newest == job.newest } }
         }
-        for uid in todo {
-            batch.append(uid)
-            bytes += sizes[uid] ?? 0
-            if batch.count >= 25 || bytes >= 4_000_000 { try await flush() }
-        }
-        try await flush()
         return done
     }
 
