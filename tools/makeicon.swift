@@ -13,8 +13,8 @@ func render(_ px: Int, circle: Bool) -> Data {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
 
-    // Background: the circle fills 82% of a Mac icon; iOS gets the whole square.
-    let d = circle ? s * 0.82 : s
+    // Background: the circle fills 88% of a Mac icon; iOS gets the whole square.
+    let d = circle ? s * 0.88 : s
     NSColor.black.setFill()
     if circle {
         NSBezierPath(ovalIn: NSRect(x: (s - d) / 2, y: (s - d) / 2, width: d, height: d)).fill()
@@ -22,9 +22,9 @@ func render(_ px: Int, circle: Bool) -> Data {
         NSRect(x: 0, y: 0, width: s, height: s).fill()
     }
 
-    // Envelope, sized from the circle as in the reference: 64% wide, 45% high.
-    let unit = circle ? d : s * 0.82
-    let w = unit * 0.64, h = unit * 0.45
+    // Envelope, sized from the circle: 68% wide, 48% high.
+    let unit = circle ? d : s * 0.88
+    let w = unit * 0.68, h = unit * 0.48
     let line = unit * 0.05
     let body = NSRect(x: (s - w) / 2, y: (s - h) / 2, width: w, height: h)
     NSColor.white.setStroke()
