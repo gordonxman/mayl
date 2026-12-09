@@ -28,8 +28,17 @@ actor LineStream {
     private var buffer = Data()
     private static let crlf = Data([13, 10])
 
+    /// Mail connections sit quiet for a long time (IDLE), so no short session timeouts:
+    /// each read sets its own.
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 3600
+        c.timeoutIntervalForResource = 7 * 24 * 3600
+        return URLSession(configuration: c)
+    }()
+
     init(host: String, port: Int, tls: Bool) {
-        task = URLSession.shared.streamTask(withHostName: host, port: port)
+        task = Self.session.streamTask(withHostName: host, port: port)
         task.resume()
         if tls { task.startSecureConnection() }
     }
@@ -52,8 +61,8 @@ actor LineStream {
         }
     }
 
-    /// The next line, without its CRLF.
-    func readLine() async throws -> Data {
+    /// The next line, without its CRLF. Throws URLError(.timedOut) if nothing arrives in time.
+    func readLine(timeout: TimeInterval = 90) async throws -> Data {
         var searchFrom = buffer.startIndex
         while true {
             if let r = buffer.range(of: Self.crlf, in: searchFrom..<buffer.endIndex) {
@@ -62,7 +71,7 @@ actor LineStream {
                 return line
             }
             searchFrom = max(buffer.startIndex, buffer.endIndex - 1)
-            try await fill()
+            try await fill(timeout: timeout)
         }
     }
 

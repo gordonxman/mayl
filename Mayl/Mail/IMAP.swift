@@ -210,6 +210,7 @@ actor IMAPSession {
     private var validity = 0
     private var caps: Set<String> = []
     private var busy = false
+    private var shutDown = false       // abort() was called: never reconnect
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init(email: String, password: String) {
@@ -247,6 +248,7 @@ actor IMAPSession {
     }
 
     private func connect() async throws {
+        guard !shutDown else { throw MailError.other("The connection was closed.") }
         let s = LineStream(host: Self.host, port: 993, tls: true)
         stream = s
         selected = nil
@@ -270,6 +272,12 @@ actor IMAPSession {
         selected = nil
     }
 
+    /// Closes the connection at once, even in the middle of IDLE, and for good.
+    func abort() {
+        shutDown = true
+        disconnect()
+    }
+
     func logout() async {
         await lock()
         defer { unlock() }
@@ -277,12 +285,12 @@ actor IMAPSession {
         disconnect()
     }
 
-    private func readResponse() async throws -> IMAPResponse {
+    private func readResponse(timeout: TimeInterval = 90) async throws -> IMAPResponse {
         guard let s = stream else { throw MailError.closed }
         var text: [UInt8] = []
         var literals: [Data] = []
         while true {
-            let line = try await s.readLine()
+            let line = try await s.readLine(timeout: text.isEmpty ? timeout : 90)
             text.append(contentsOf: line)
             if let n = Self.literalSize(line) {
                 literals.append(try await s.read(count: n))
@@ -383,6 +391,62 @@ actor IMAPSession {
                 k += 2
             }
             return m.uid > 0 ? m : nil
+        }
+    }
+
+    // MARK: IDLE (RFC 2177)
+
+    enum IdleResult { case changed, timedOut, unsupported }
+
+    private var idleDoneSent = true
+
+    /// Ends the current IDLE (once). Runs while idle() is waiting on its read.
+    private func endIdle() async {
+        guard !idleDoneSent, let s = stream else { return }
+        idleDoneSent = true
+        try? await s.write("DONE\r\n")
+    }
+
+    /// Waits up to `seconds` for the folder to change (new mail, deletions, flags), with
+    /// the server telling us the moment it happens. Servers drop IDLE after ~30 minutes,
+    /// so callers wait in shorter rounds. A read that times out closes the connection,
+    /// so the wait is ended by sending DONE from a timer, never by a read timeout.
+    func idle(in folder: String, for seconds: TimeInterval) async throws -> IdleResult {
+        try await locked {
+            guard caps.contains("IDLE") else { return .unsupported }
+            try await select(folder)
+            guard let s = stream else { throw MailError.closed }
+            tagNo += 1
+            let tag = "M\(tagNo)"
+            try await s.write("\(tag) IDLE\r\n")
+            idleDoneSent = false
+            defer { idleDoneSent = true }
+            var changed = false
+            func isChange(_ r: IMAPResponse) -> Bool {
+                r.tag == "*" && ["EXISTS", "EXPUNGE", "FETCH", "RECENT"].contains(r.keyword)
+            }
+            while true {
+                let r = try await readResponse()
+                if r.tag == "+" { break }
+                if r.tag == tag { throw MailError.server("iCloud: " + r.message) }
+                if isChange(r) { changed = true }
+            }
+            if changed { await endIdle() }
+            let timer = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                await self?.endIdle()
+            }
+            defer { timer.cancel() }
+            // Read until the server confirms DONE; the first change ends the wait early
+            while true {
+                let r = try await readResponse(timeout: seconds + 300)
+                if r.tag == tag { break }
+                if isChange(r) && !changed {
+                    changed = true
+                    await endIdle()
+                }
+            }
+            return changed ? .changed : .timedOut
         }
     }
 

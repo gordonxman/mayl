@@ -43,7 +43,6 @@ final class MailStore {
     var showRemoteContent = false
 
     // Feedback
-    var status = ""
     var errorMessage: String?
     var showNewMailbox = false
 
@@ -57,6 +56,7 @@ final class MailStore {
     @ObservationIgnored private var contacts: Set<String> = []
     @ObservationIgnored private var listTask: Task<Void, Never>?
     @ObservationIgnored private var detailTask: Task<Void, Never>?
+    @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var started = false
 
@@ -136,6 +136,37 @@ final class MailStore {
         listCache = [:]
         connected = true
         refresh()
+        watchInbox()
+    }
+
+    /// Push-style new mail: a connection waits in IMAP IDLE on the Inbox, and iCloud
+    /// tells it the moment something changes. The 2-minute check stays as a backup.
+    private func watchInbox() {
+        watchTask?.cancel()
+        guard let service else { return }
+        watchTask = Task { [weak self] in
+            var failures = 0
+            while !Task.isCancelled {
+                do {
+                    switch try await service.waitForInboxChange() {
+                    case .changed:
+                        failures = 0
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)   // let a burst of mail land
+                        guard let self, self.service === service else { return }
+                        self.refresh(quiet: true)
+                    case .timedOut:
+                        failures = 0
+                    case .unsupported:
+                        return
+                    }
+                } catch {
+                    // Offline or asleep: back off, then try again
+                    failures += 1
+                    try? await Task.sleep(nanoseconds: UInt64(min(300, 15 * failures)) * 1_000_000_000)
+                }
+                guard let self, self.service === service else { return }
+            }
+        }
     }
 
     /// Tries the login; on success saves the password and connects. Returns an error message.
@@ -168,6 +199,7 @@ final class MailStore {
     }
 
     func signOut() {
+        watchTask?.cancel()
         Keychain.delete(account: settings.email)
         disk.removeAll()
         started = false
@@ -202,6 +234,12 @@ final class MailStore {
                     selectedFolder = folders.first?.name
                 }
                 updateBadge()
+                // The Inbox is checked even when another mailbox is open, so spam is moved at once
+                if let inbox = folders.first(where: { $0.role == .inbox })?.name, inbox != selectedFolder {
+                    let r = try await service.list(inbox, limit: 100, rules: rules)
+                    listCache[inbox] = r.messages
+                    if r.movedToJunk > 0 { refreshFolderCounts() }
+                }
             } catch {
                 if !quiet { report(error) }
             }
@@ -249,10 +287,6 @@ final class MailStore {
                 total = r.total
                 listCache[folder] = r.messages
                 selection = selection.filter { uid in r.messages.contains { $0.uid == uid } }
-                let time = Date().formatted(date: .omitted, time: .shortened)
-                status = r.movedToJunk > 0
-                    ? "Moved \(r.movedToJunk) spam message\(r.movedToJunk == 1 ? "" : "s") to Spam"
-                    : "Updated \(time)"
                 if r.movedToJunk > 0 { refreshFolderCounts() }
             } catch {
                 if !Task.isCancelled && !quiet { report(error) }
@@ -286,14 +320,9 @@ final class MailStore {
         guard let service else { return }
         Task {
             do {
-                let n = try await service.downloadInbox { done, total in
-                    Task { @MainActor in
-                        self.status = "Downloading Inbox: \(done.formatted()) of \(total.formatted())"
-                    }
-                }
-                if n > 0 { status = "Inbox downloaded" }
+                _ = try await service.downloadInbox()
             } catch {
-                status = "Inbox download paused: \(error.localizedDescription)"
+                // Picked up again at the next check
             }
         }
     }
@@ -375,12 +404,11 @@ final class MailStore {
         }
     }
 
-    private func run(_ uids: [Int], _ op: @escaping (MailService, String) async throws -> Void, done: String? = nil) {
+    private func run(_ uids: [Int], _ op: @escaping (MailService, String) async throws -> Void) {
         guard let service, let folder = selectedFolder, !uids.isEmpty else { return }
         Task {
             do {
                 try await op(service, folder)
-                if let done { status = done }
                 refreshFolderCounts()
             } catch {
                 report(error)
@@ -409,15 +437,13 @@ final class MailStore {
 
     func move(_ uids: [Int], to dest: String) {
         guard dest != selectedFolder else { return }
-        let name = folders.first { $0.name == dest }?.displayName ?? dest
         removeLocally(uids)
-        run(uids, { try await $0.move(uids, from: $1, to: dest) },
-            done: "Moved \(uids.count) message\(uids.count == 1 ? "" : "s") to \(name)")
+        run(uids, { try await $0.move(uids, from: $1, to: dest) })
     }
 
     func archive(_ uids: [Int]) {
         removeLocally(uids)
-        run(uids, { try await $0.archive(uids, from: $1) }, done: "Archived \(uids.count) message\(uids.count == 1 ? "" : "s")")
+        run(uids, { try await $0.archive(uids, from: $1) })
     }
 
     func delete(_ uids: [Int]) {
@@ -438,7 +464,7 @@ final class MailStore {
         run(uids, { service, folder in
             try await service.setFlag("\\Seen", true, uids: unread, in: folder)
             try await service.move(uids, from: folder, to: junk)
-        }, done: "Moved \(uids.count) message\(uids.count == 1 ? "" : "s") to Spam")
+        })
     }
 
     /// Back to the Inbox, and always allow the sender so it isn't caught again.
@@ -459,8 +485,7 @@ final class MailStore {
         if name == selectedFolder { messages = []; total = 0; selection = []; listCache[name] = [] }
         Task {
             do {
-                let n = try await service.eraseAll(in: name)
-                status = "Deleted \(n) message\(n == 1 ? "" : "s") permanently"
+                _ = try await service.eraseAll(in: name)
                 refreshFolderCounts()
             } catch { report(error) }
         }
@@ -543,7 +568,6 @@ final class MailStore {
         let entries = uids.compactMap { summary($0)?.fromAddress.lowercased() }.filter { $0.contains("@") }
             .map { wholeDomain ? "@" + ($0.split(separator: "@").last.map(String.init) ?? "") : $0 }
         addSenders(entries, to: .blocked)
-        status = "Blocked \(Set(entries).joined(separator: ", "))"
     }
 
     func unblockSender(of uids: [Int]) {
@@ -558,7 +582,6 @@ final class MailStore {
         let entries = uids.compactMap { summary($0)?.fromAddress.lowercased() }.filter { $0.contains("@") }
         addSenders(entries, to: .allowed)
         for uid in uids { setLocal(uid) { $0.junk = nil } }
-        status = "Mayl will never treat mail from \(Set(entries).joined(separator: ", ")) as spam"
     }
 
     private func saveLists() {
@@ -688,7 +711,6 @@ final class MailStore {
             .filter { !$0.addr.contains("@") }
         if let b = bad.first { throw MailError.other("“\(b.addr)” isn't an email address.") }
         try await service.send(out)
-        status = "Message sent"
         if let folder = draft.originalFolder, let uid = draft.originalUID, folder == selectedFolder {
             switch draft.kind {
             case .reply, .replyAll: setLocal(uid) { $0.answered = true }
@@ -717,7 +739,6 @@ final class MailStore {
             d.originalFolder = folder
             d.originalUID = uid
         }
-        status = "Draft saved"
         if currentRole == .drafts { loadList(quiet: true) }
         refreshFolderCounts()
         return d

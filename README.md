@@ -17,7 +17,8 @@ It's written entirely in Swift (its own IMAP and SMTP client, no Python), so the
 - **Filing:** drag messages onto a mailbox, or use **Move To** (toolbar, right-click), **Archive** (⌃⌘A) or **Delete** (⌘⌫). Delete moves mail to Bin; deleting in Bin removes it for good. Use **+** at the bottom of the sidebar to create a mailbox, and right-click a mailbox to delete it.
 - **Reading:** HTML mail is shown with scripts off, and links open in your browser. Messages you open are kept too. Click an attachment to Quick Look it, or right-click it to save or share it.
 - **Writing:** **New Message** (⌘N), **Reply** (⌘R), **Reply All** (⇧⌘R) and **Forward** (⇧⌘F) each open their own window. Forwarding includes the original's attachments. **Send** with ⇧⌘D, **Save Draft** with ⌘S. Drafts can be reopened from the Drafts mailbox with **Continue Editing**.
-- **Other actions:** mark read or unread (⇧⌘U), flag (⇧⌘L), search the list (the search field), and get new mail (⇧⌘N, or automatically every 2 minutes).
+- **Other actions:** mark read or unread (⇧⌘U), flag (⇧⌘L), search the list (the search field), and get new mail (⇧⌘N).
+- **New mail arrives straight away** while Mayl is open: it waits on the Inbox with IMAP IDLE, and iCloud tells it the moment something changes (it also checks every 2 minutes as a backup). Apple Mail's own push uses a private Apple service other apps can't use, so Mayl can't alert you when it's closed.
 
 ## Spam
 

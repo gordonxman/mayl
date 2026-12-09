@@ -33,4 +33,5 @@ Spamalot's test emails (`../Spamalot/Tests/mail/*.eml`) are good checks: the new
 
 - IMAP is `imap.mail.me.com:993` (TLS). SMTP is `smtp.mail.me.com:587` (STARTTLS, `AUTH PLAIN`). Both need an app-specific password.
 - `LineStream` uses `URLSessionStreamTask` because it can switch on TLS partway through (STARTTLS) and works on iOS. Network.framework can't.
+- New mail: a fourth connection waits in IMAP IDLE on the Inbox. **A read that times out closes the connection** (POSIX ETIMEDOUT from URLSessionStreamTask), so IDLE is ended by a timer writing `DONE` while the read is still waiting, never by a read timeout. Don't use a read timeout to mean "nothing happened".
 - After sending, `MailService.afterSending` looks in Sent for the Message-ID and adds a copy only if iCloud didn't file one itself.

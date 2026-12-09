@@ -25,18 +25,11 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) {
-            HStack {
-                Text(store.status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                #if os(iOS)
-                Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                #endif
-            }
-            .buttonStyle(.borderless)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+        #if os(iOS)
+        .toolbar {
+            ToolbarItem { Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") } }
         }
+        #endif
         .navigationTitle("Mayl")
         .onChange(of: store.showNewMailbox) { _, show in if show { newName = "" } }
         .contextMenu {

@@ -17,6 +17,7 @@ actor MailService {
     private let lists: IMAPSession
     private let actions: IMAPSession
     private let downloads: IMAPSession
+    private let watcher: IMAPSession   // parked in IDLE on the Inbox
     nonisolated let disk: MailCache
     private(set) var folders: [Folder] = []
     private var downloading = false
@@ -42,11 +43,13 @@ actor MailService {
         lists = IMAPSession(email: email, password: password)
         actions = IMAPSession(email: email, password: password)
         downloads = IMAPSession(email: email, password: password)
+        watcher = IMAPSession(email: email, password: password)
         disk = MailCache(account: email)
         folders = disk.loadFolders()
     }
 
     func close() async {
+        await watcher.abort()
         await lists.logout()
         await actions.logout()
         await downloads.logout()
@@ -184,12 +187,20 @@ actor MailService {
         return Cached(summary: s, rulesKey: "")
     }
 
+    // MARK: New mail
+
+    /// Waits until iCloud says the Inbox changed (or ~9 minutes pass). `.unsupported`
+    /// means the server has no IDLE, and the app's regular check is all there is.
+    func waitForInboxChange() async throws -> IMAPSession.IdleResult {
+        try await watcher.idle(in: folderName(for: .inbox) ?? "INBOX", for: 9 * 60)
+    }
+
     // MARK: Downloading
 
     /// Downloads every Inbox message we don't have whole yet (newest first, skipping very
-    /// large ones), so they open instantly and are there after a restart. `progress` gets
-    /// (done, total). Returns how many were downloaded; does nothing if already running.
-    func downloadInbox(progress: @escaping @Sendable (Int, Int) -> Void) async throws -> Int {
+    /// large ones), so they open instantly and are there after a restart. Returns how many
+    /// were downloaded; does nothing if already running.
+    func downloadInbox() async throws -> Int {
         guard !downloading, let inbox = folderName(for: .inbox) else { return 0 }
         downloading = true
         defer { downloading = false }
@@ -209,7 +220,6 @@ actor MailService {
                 if let body = m.body { disk.save(body, folder: inbox, validity: validity, uid: m.uid, full: true) }
             }
             done += batch.count
-            progress(done, todo.count)
             batch.removeAll()
             bytes = 0
         }
