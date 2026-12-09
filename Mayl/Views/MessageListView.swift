@@ -64,8 +64,11 @@ struct MessageListView: View {
         .toolbar {
             ToolbarItemGroup {
                 Button { store.refresh() } label: {
-                    if store.loadingList {
-                        ProgressView().controlSize(.small)
+                    if let activity = store.activity {
+                        HStack(spacing: 6) {
+                            Text(activity).font(.caption).foregroundStyle(.secondary).fixedSize()
+                            ProgressView().controlSize(.small)
+                        }
                     } else {
                         Label("Get Mail", systemImage: "envelope")
                     }

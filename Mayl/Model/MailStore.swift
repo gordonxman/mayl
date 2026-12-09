@@ -54,6 +54,18 @@ final class MailStore {
     var messages: [MessageSummary] = []
     var total = 0
     var loadingList = false
+    var downloading = false
+    var sending = 0
+    var erasing = false
+
+    /// What Mayl is busy with, shown beside the toolbar spinner; nil when idle.
+    var activity: String? {
+        if sending > 0 { return "Sending" }
+        if erasing { return "Deleting" }
+        if loadingList { return "Checking Mail" }
+        if downloading { return "Downloading" }
+        return nil
+    }
     var search = ""
     var selection: Set<Int> = [] {
         didSet { if selection != oldValue { selectionChanged() } }
@@ -350,6 +362,9 @@ final class MailStore {
     private func downloadInbox() {
         guard let service else { return }
         Task {
+            // Shown only if it takes a moment, so a quick check doesn't flash
+            let show = Task { try await Task.sleep(nanoseconds: 700_000_000); downloading = true }
+            defer { show.cancel(); downloading = false }
             do {
                 _ = try await service.downloadInbox()
             } catch {
@@ -534,6 +549,8 @@ final class MailStore {
         guard let service else { return }
         if name == selectedFolder { messages = []; total = 0; selection = []; listCache[name] = [] }
         Task {
+            erasing = true
+            defer { erasing = false }
             do {
                 _ = try await service.eraseAll(in: name)
                 refreshFolderCounts()
@@ -760,6 +777,8 @@ final class MailStore {
         let bad = (MailAddress.parse(draft.to) + MailAddress.parse(draft.cc) + MailAddress.parse(draft.bcc))
             .filter { !$0.addr.contains("@") }
         if let b = bad.first { throw MailError.other("“\(b.addr)” isn't an email address.") }
+        sending += 1
+        defer { sending -= 1 }
         try await service.send(out)
         if let folder = draft.originalFolder, let uid = draft.originalUID, folder == selectedFolder {
             switch draft.kind {
