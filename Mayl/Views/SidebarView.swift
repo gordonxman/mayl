@@ -44,18 +44,19 @@ struct SidebarView: View {
         }
         // What Mayl is busy with, at the foot of the mailboxes as in Mail
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let activity = store.activity {
-                HStack(spacing: 8) {
+            // Always there at a fixed height, so the mailboxes above never move or redraw
+            // when it comes and goes; only its own contents change
+            HStack(spacing: 8) {
+                if let activity = store.activity {
                     ProgressView().controlSize(.small)
                     Text(activity + "…").font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .transition(.opacity)
+                Spacer(minLength: 0)
             }
+            .frame(height: 20)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
-        .animation(.easeInOut(duration: 0.2), value: store.activity)
         #if os(iOS)
         .toolbar {
             ToolbarItem { Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") } }
