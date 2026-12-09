@@ -77,11 +77,15 @@ struct MessageListView: View {
         .navigationSubtitle(subtitle)
         #endif
         .toolbar {
-            ToolbarItemGroup {
-                Button { store.refresh() } label: { Label("Get Mail", systemImage: "envelope") }
-                .help("Get New Mail")
-                Button { store.compose() } label: { Label("New Message", systemImage: "square.and.pencil") }
-                    .help("New Message")
+            // As in Mail: Delete at the end of the message list's toolbar
+            let uids = store.targets()
+            ToolbarItemGroup(placement: .primaryAction) {
+                if store.currentRole == .junk {
+                    Button { store.notJunk(uids) } label: { Label("Not Spam", systemImage: "tray.and.arrow.up") }
+                        .help("Not Spam: move to Inbox and always allow the sender").disabled(uids.isEmpty)
+                }
+                Button { store.delete(uids) } label: { Label("Delete", systemImage: "trash") }
+                    .help("Delete").disabled(uids.isEmpty)
             }
         }
         .refreshable { store.refresh() }

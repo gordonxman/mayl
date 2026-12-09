@@ -1,5 +1,6 @@
 // Settings, the Keychain password, and the blocked/allowed sender lists.
 import Foundation
+import SwiftUI
 import Security
 import Contacts
 
@@ -43,6 +44,7 @@ struct AppSettings: Codable, Equatable {
     var threshold = 6               // junk filter score that counts as junk
     var blockOnJunk = true          // "Move to Spam" also blocks the sender
     var useAppleBlocklist = true    // Mac: also treat Apple Mail's blocked senders as blocked
+    var sidebarColor = ""           // the mailbox list's background, "#RRGGBB"; empty = the system's
     var useContacts = true          // never filter people in Contacts
     var unusedRecipients: [String] = []   // your addresses you don't use: mail sent to them is junk
     var fontSize = 13.0             // the message list, the message header and message text
@@ -59,6 +61,7 @@ struct AppSettings: Codable, Equatable {
         threshold = try c.decodeIfPresent(Int.self, forKey: .threshold) ?? d.threshold
         blockOnJunk = try c.decodeIfPresent(Bool.self, forKey: .blockOnJunk) ?? d.blockOnJunk
         useAppleBlocklist = try c.decodeIfPresent(Bool.self, forKey: .useAppleBlocklist) ?? d.useAppleBlocklist
+        sidebarColor = try c.decodeIfPresent(String.self, forKey: .sidebarColor) ?? d.sidebarColor
         useContacts = try c.decodeIfPresent(Bool.self, forKey: .useContacts) ?? d.useContacts
         unusedRecipients = try c.decodeIfPresent([String].self, forKey: .unusedRecipients) ?? d.unusedRecipients
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? d.fontSize
@@ -260,3 +263,19 @@ func appleBlockedAddresses() -> [String] {
     return Array(Set(found)).sorted()
 }
 #endif
+
+extension Color {
+    /// From "#RRGGBB"; nil if empty or not a colour.
+    init?(hex: String) {
+        let h = hex.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "#", with: "")
+        guard h.count == 6, let v = UInt32(h, radix: 16) else { return nil }
+        self.init(.sRGB, red: Double(v >> 16 & 0xFF) / 255, green: Double(v >> 8 & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    }
+
+    /// "#RRGGBB" in sRGB.
+    var hex: String {
+        let c = resolve(in: EnvironmentValues())
+        func b(_ x: Float) -> Int { Int((max(0, min(1, x)) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", b(c.red), b(c.green), b(c.blue))
+    }
+}

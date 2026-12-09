@@ -37,6 +37,11 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        // A colour of your own (Settings > Viewing), else the system's
+        .scrollContentBackground(Color(hex: store.settings.sidebarColor) == nil ? .automatic : .hidden)
+        .background {
+            if let c = Color(hex: store.settings.sidebarColor) { c.ignoresSafeArea() }
+        }
         // What Mayl is busy with, at the foot of the mailboxes as in Mail
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let activity = store.activity {

@@ -541,7 +541,13 @@ final class MailStore {
               bin != selectedFolder else { return }   // an open Bin does this as it loads
         let rules = rules
         Task {
-            guard let r = try? await service.list(bin, limit: 100, rules: rules), r.movedToJunk > 0 else { return }
+            let r: ListResult
+            do { r = try await service.list(bin, limit: 100, rules: rules) } catch {
+                sendLog.error("Bin check failed: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+            sendLog.info("Bin check: \(r.movedToJunk) moved to Spam")
+            guard r.movedToJunk > 0 else { return }
             listCache[bin] = r.messages
             refreshFolderCounts()
         }

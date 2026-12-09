@@ -89,6 +89,14 @@ private struct ViewingSettings: View {
             } footer: {
                 Text("For the message list, the message header and message text.")
             }
+            Section("Mailbox List") {
+                ColorPicker("Background colour", selection: Binding(
+                    get: { Color(hex: store.settings.sidebarColor) ?? .clear },
+                    set: { store.settings.sidebarColor = $0.hex }
+                ), supportsOpacity: false)
+                Button("Use Standard Background") { store.settings.sidebarColor = "" }
+                    .disabled(store.settings.sidebarColor.isEmpty)
+            }
         }
         .formStyle(.grouped)
         .navigationTitle("Viewing")

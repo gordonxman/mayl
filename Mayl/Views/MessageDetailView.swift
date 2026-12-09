@@ -28,17 +28,15 @@ private struct MessageToolbar: ToolbarContent {
     @Environment(MailStore.self) private var store
 
     var body: some ToolbarContent {
-        let uids = store.targets()
-        let none = uids.isEmpty
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button { store.delete(uids) } label: { Label("Delete", systemImage: "trash") }
-                .help("Delete").disabled(none)
-            if store.currentRole == .junk {
-                Button { store.notJunk(uids) } label: { Label("Not Spam", systemImage: "tray.and.arrow.up") }
-                    .help("Not Spam: move to Inbox and always allow the sender").disabled(none)
-            }
+        // As in Mail: Get Mail and New Message, then the reply buttons, at the start of the
+        // message's toolbar
+        ToolbarItemGroup(placement: .navigation) {
+            Button { store.refresh() } label: { Label("Get Mail", systemImage: "envelope") }
+                .help("Get New Mail")
+            Button { store.compose() } label: { Label("New Message", systemImage: "square.and.pencil") }
+                .help("New Message")
         }
-        ToolbarItemGroup(placement: .primaryAction) {
+        ToolbarItemGroup(placement: .navigation) {
             Button { store.reply(all: false) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
                 .help("Reply").disabled(store.detail == nil)
             Button { store.reply(all: true) } label: { Label("Reply All", systemImage: "arrowshape.turn.up.left.2") }
