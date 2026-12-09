@@ -126,6 +126,8 @@ final class MailStore {
         if let saved = disk.loadList(selectedFolder ?? "INBOX") {
             messages = saved.entries.map(\.summary)
             total = saved.total
+            listCache[selectedFolder ?? "INBOX"] = messages
+            updateBadge()
         }
     }
 
@@ -238,6 +240,8 @@ final class MailStore {
                     // The Inbox is checked even when another mailbox is open, so spam is moved at once
                     let r = try await service.list(inbox, limit: 100, rules: rules)
                     listCache[inbox] = r.messages
+                    if let i = folders.firstIndex(where: { $0.name == inbox }) { folders[i].total = r.total }
+                    updateBadge()
                 }
                 await listTask?.value
                 folders = try await service.loadFolders()
@@ -261,6 +265,7 @@ final class MailStore {
                 if selectedFolder == spam.name {
                     for i in messages.indices { messages[i].seen = true }
                     listCache[spam.name] = messages
+                    updateBadge()
                     loadList(quiet: true)
                 }
             } catch {
@@ -289,6 +294,8 @@ final class MailStore {
                 messages = r.messages
                 total = r.total
                 listCache[folder] = r.messages
+                if let i = folders.firstIndex(where: { $0.name == folder }) { folders[i].total = r.total }
+                updateBadge()
                 selection = selection.filter { uid in r.messages.contains { $0.uid == uid } }
             } catch {
                 if !Task.isCancelled && !quiet { report(error) }
@@ -365,6 +372,7 @@ final class MailStore {
     private func setLocal(_ uid: Int, _ change: (inout MessageSummary) -> Void) {
         if let i = messages.firstIndex(where: { $0.uid == uid }) { change(&messages[i]) }
         if let f = selectedFolder { listCache[f] = messages }
+        updateBadge()
     }
 
     private func adjustUnread(_ folder: String, by n: Int) {
@@ -374,7 +382,18 @@ final class MailStore {
         }
     }
 
+    /// Unread counts match the list you see: when a mailbox's whole list is loaded, its
+    /// count is the unread messages in it, not iCloud's count (which lags behind changes).
+    private func syncUnread() {
+        for i in folders.indices {
+            guard let list = listCache[folders[i].name], list.count >= folders[i].total else { continue }
+            let n = list.filter { !$0.seen }.count
+            if folders[i].unseen != n { folders[i].unseen = n }
+        }
+    }
+
     private func updateBadge() {
+        syncUnread()
         #if os(macOS)
         let n = folders.first { $0.role == .inbox }?.unseen ?? 0
         NSApp?.dockTile.badgeLabel = n > 0 ? "\(n)" : nil
@@ -401,6 +420,7 @@ final class MailStore {
         total = max(0, total - uids.count)
         if let f = selectedFolder {
             listCache[f] = messages
+            updateBadge()
             if unread > 0 { adjustUnread(f, by: -unread) }
         }
         if !selection.isDisjoint(with: gone) {
