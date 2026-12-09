@@ -141,8 +141,9 @@ final class MailStore {
     // Feedback
     var errorMessage: String?
     var showNewMailbox = false
-    /// Height of a message row, so the open message's header can match it, as in Mail.
-    var rowHeight: CGFloat = 76
+    /// Where the first row line of the message list is (window coordinates), so the open
+    /// message's header can end on the same line, as in Mail.
+    var firstRowLine: CGFloat?
 
     // Compose: a window per message on the Mac, a sheet on iPhone/iPad
     var composeSheet: ComposeDraft?

@@ -51,6 +51,7 @@ private struct MessageContent: View {
     @Environment(MailStore.self) private var store
     let detail: MessageDetail
     @State private var preview: URL?
+    @State private var headerTop: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -110,8 +111,9 @@ private struct MessageContent: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 6)
-        // The same height as a message row (taller only if there's more to show)
-        .frame(minHeight: store.rowHeight)
+        // Ends on the same line as the first message row (taller only if there's more to show)
+        .frame(minHeight: max(0, (store.firstRowLine ?? 0) - headerTop))
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { headerTop = $0 }
     }
 
     /// "To:" and each person as a name with a menu, wrapping onto more lines as needed.

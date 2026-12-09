@@ -3,16 +3,16 @@ import SwiftUI
 struct MessageListView: View {
     @Environment(MailStore.self) private var store
     @State private var confirmErase = false
+    @State private var rowTops: [Int: CGFloat] = [:]
+    @State private var listTop: CGFloat = 0
 
     var body: some View {
         @Bindable var store = store
         List(selection: $store.selection) {
             ForEach(store.visibleMessages) { m in
                 MessageRow(message: m, role: store.currentRole)
-                    // Insets in the row itself, so its measured height is the whole row
-                    .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10))
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-                        if abs(store.rowHeight - h) > 0.5 { store.rowHeight = h }
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
+                        rowTops[m.uid] = y
                     }
                     .tag(m.uid)
                     .draggable(store.dragPayload(for: m.uid))
@@ -39,6 +39,8 @@ struct MessageListView: View {
             }
         }
         .listStyle(.plain)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { listTop = $0; lineUpHeader() }
+        .onChange(of: rowTops) { _, _ in lineUpHeader() }
         .contextMenu(forSelectionType: Int.self) { uids in
             MessageMenu(uids: Array(uids))
         }
@@ -96,6 +98,15 @@ struct MessageListView: View {
         } message: {
             Text("All \(store.total) messages are deleted from iCloud for good. You can't undo this.")
         }
+    }
+
+    /// The first row line is one row pitch (row top to next row top) below the top of the
+    /// list, wherever the list is scrolled to.
+    private func lineUpHeader() {
+        let rows = store.visibleMessages.prefix(2).map(\.uid)
+        guard rows.count == 2, let a = rowTops[rows[0]], let b = rowTops[rows[1]], b > a else { return }
+        let line = listTop + 1 + (b - a)   // 1: the line under the mailbox title
+        if abs((store.firstRowLine ?? 0) - line) > 0.5 { store.firstRowLine = line }
     }
 
     private var subtitle: String {
@@ -190,7 +201,7 @@ struct MessageRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 9)
+        .padding(.vertical, 5)
     }
 
     /// Sent and Drafts show who it's to, like Mail.
