@@ -513,6 +513,7 @@ final class MailStore {
                 setFolders(try await service.loadFolders())
                 markSpamRead()
                 emptyBin()
+                spamFromBin()
                 downloadInbox()
             } catch {
                 if !quiet { report(error) }
@@ -532,6 +533,19 @@ final class MailStore {
         }
     }
     @ObservationIgnored private var lastBinCheck: Date?
+
+    /// Looks in the Bin for mail from blocked senders put there by something else (Apple
+    /// Mail can be set to bin it), which the list load moves to Spam.
+    private func spamFromBin() {
+        guard let service, let bin = folders.first(where: { $0.role == .trash })?.name,
+              bin != selectedFolder else { return }   // an open Bin does this as it loads
+        let rules = rules
+        Task {
+            guard let r = try? await service.list(bin, limit: 100, rules: rules), r.movedToJunk > 0 else { return }
+            listCache[bin] = r.messages
+            refreshFolderCounts()
+        }
+    }
 
     /// Spam is always read: anything unread in it (iCloud's own filter puts mail there too)
     /// is marked read whenever Mayl checks for mail.

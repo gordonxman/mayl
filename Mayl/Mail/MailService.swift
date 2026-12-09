@@ -167,6 +167,25 @@ actor MailService {
                 moved = junk.count
             }
         }
+        // Mail from blocked senders that something else put in the Bin (Apple Mail can be
+        // set to bin it) goes to Spam instead, read. Messages Mayl deleted itself stay.
+        if role(of: folder) == .trash, let junkFolder = folderName(for: .junk), !rules.blocked.isEmpty {
+            let blocked = PatternSet(rules.blocked)
+            let dates = disk.loadBinDates()
+            let mine = dates?.validity == validity ? (dates?.mine ?? []) : []
+            let out = window.filter { uid in
+                guard !mine.contains(uid), let s = cache.items[uid]?.summary else { return false }
+                return blocked.match(s.fromAddress.lowercased()) != nil
+            }
+            if !out.isEmpty {
+                try await lists.store(out, in: folder, flags: "\\Seen", add: true)
+                try await lists.move(out, from: folder, to: junkFolder)
+                for uid in out { cache.items[uid] = nil }
+                disk.remove(out, folder: folder, validity: validity)
+                caches[junkFolder] = nil
+                moved += out.count
+            }
+        }
         caches[folder] = cache
         let total = uids.count - moved
         let shown = window.reversed().compactMap { cache.items[$0] }
@@ -514,6 +533,7 @@ actor MailService {
         var dates = disk.loadBinDates() ?? .init(validity: validity, since: [:])
         if dates.validity != validity { dates = .init(validity: validity, since: [:]) }
         for uid in uids { dates.since[uid] = Date() }
+        dates.mine = (dates.mine ?? []).union(uids)
         disk.saveBinDates(dates)
     }
 

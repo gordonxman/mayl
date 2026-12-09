@@ -117,6 +117,7 @@ struct MailCache: Sendable {
     struct BinDates: Codable {
         var validity: Int
         var since: [Int: Date]
+        var mine: Set<Int>? = []    // the ones Mayl deleted (never moved out again)
     }
 
     func loadBinDates() -> BinDates? { read(BinDates.self, root.appendingPathComponent("bin-dates.json")) }
