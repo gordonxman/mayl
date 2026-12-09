@@ -140,6 +140,7 @@ struct ComposeDraft: Codable, Hashable, Identifiable {
     var references: String?
     var originalFolder: String?     // the message replied to / forwarded / the saved draft
     var originalUID: Int?
+    var from: String?               // nil: the Send From address in Settings
 }
 
 struct DraftAttachment: Codable, Hashable, Identifiable {

@@ -66,6 +66,26 @@ struct AppSettings: Codable, Equatable {
         return s.isEmpty ? email : s
     }
 
+    /// Addresses iCloud lets you send from: the same name at each iCloud domain your account
+    /// has (a mac.com account also has me.com and icloud.com; a me.com one, icloud.com),
+    /// plus the Send From address in Settings (an alias or your own domain).
+    var fromAddresses: [String] {
+        let login = email.lowercased()
+        var out: [String] = []
+        let parts = login.split(separator: "@", maxSplits: 1).map(String.init)
+        if parts.count == 2 {
+            let domains = ["mac.com", "me.com", "icloud.com"]
+            if let i = domains.firstIndex(of: parts[1]) {
+                out = domains[i...].map { parts[0] + "@" + $0 }
+            } else {
+                out = [login]
+            }
+        }
+        let extra = sendAs.trimmingCharacters(in: .whitespaces).lowercased()
+        if extra.contains("@") && !out.contains(extra) { out.insert(extra, at: 0) }
+        return out
+    }
+
     static func load() -> AppSettings {
         if let data = try? Data(contentsOf: Paths.config),
            let s = try? JSONDecoder().decode(AppSettings.self, from: data) {
@@ -165,7 +185,34 @@ enum SenderList {
     }
 }
 
+/// Someone to send to: from Contacts, or someone you've had mail with.
+struct Person: Hashable, Identifiable {
+    var name: String
+    var address: String
+    var id: String { address }
+    var formatted: String { OutgoingMessage.address(name, address) }
+}
+
 enum ContactsBook {
+    /// Everyone in Contacts with an email address (one entry per address).
+    static func people() async -> [Person] {
+        let store = CNContactStore()
+        guard (try? await store.requestAccess(for: .contacts)) == true else { return [] }
+        return await Task.detached {
+            var out: [Person] = []
+            let keys = [CNContactGivenNameKey, CNContactFamilyNameKey, CNContactOrganizationNameKey,
+                        CNContactEmailAddressesKey] as [CNKeyDescriptor]
+            let req = CNContactFetchRequest(keysToFetch: keys)
+            try? store.enumerateContacts(with: req) { c, _ in
+                let name = [c.givenName, c.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+                for e in c.emailAddresses {
+                    out.append(Person(name: name.isEmpty ? c.organizationName : name, address: (e.value as String).lowercased()))
+                }
+            }
+            return out
+        }.value
+    }
+
     /// Every email address in Contacts, lowercased. Asks for permission the first time.
     static func addresses() async -> Set<String> {
         let store = CNContactStore()

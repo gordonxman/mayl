@@ -141,6 +141,36 @@ final class MailStore {
     @ObservationIgnored private var listCache: [String: [MessageSummary]] = [:]
     @ObservationIgnored private var limit = 100
     @ObservationIgnored private var contacts: Set<String> = []
+    @ObservationIgnored private var contactPeople: [Person]?
+
+    /// Loads Contacts for address lookups (asks for permission the first time).
+    func loadPeople() {
+        guard contactPeople == nil else { return }
+        contactPeople = []
+        Task { contactPeople = await ContactsBook.people() }
+    }
+
+    /// People to suggest for what's typed in To, Cc or Bcc: Contacts first, then people
+    /// you've had mail with. Matches the start of any word of the name, or the address.
+    func people(matching q: String, excluding: Set<String> = [], limit: Int = 8) -> [Person] {
+        let q = q.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return [] }
+        func matches(_ p: Person) -> Bool {
+            p.address.hasPrefix(q) || p.address.contains(q)
+                || p.name.lowercased().split(separator: " ").contains { $0.hasPrefix(q) }
+                || p.name.lowercased().hasPrefix(q)
+        }
+        let mail = (messages + listCache.values.joined()).sorted { $0.date > $1.date }
+            .map { Person(name: $0.fromName, address: $0.fromAddress.lowercased()) }
+        var seen = excluding.union(myAddresses)
+        var out: [Person] = []
+        for p in (contactPeople ?? []) + mail where out.count < limit {
+            guard p.address.contains("@"), !seen.contains(p.address), matches(p) else { continue }
+            seen.insert(p.address)
+            out.append(p)
+        }
+        return out
+    }
     @ObservationIgnored private var listTask: Task<Void, Never>?
     @ObservationIgnored private var detailTask: Task<Void, Never>?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
@@ -152,7 +182,7 @@ final class MailStore {
     var currentFolder: Folder? { folders.first { $0.name == selectedFolder } }
     var listTitle: String { searchingAll ? "All Mailboxes" : currentFolder?.displayName ?? "Mayl" }
     var currentRole: FolderRole { currentFolder?.role ?? (selectedFolder == "INBOX" ? .inbox : .other) }
-    var myAddresses: Set<String> { Set([settings.email, settings.fromAddress].map { $0.lowercased() }) }
+    var myAddresses: Set<String> { Set(([settings.email, settings.fromAddress] + settings.fromAddresses).map { $0.lowercased() }) }
 
     var visibleMessages: [MessageSummary] {
         guard isSearching, !searchingAll else { return messages }
@@ -870,6 +900,9 @@ final class MailStore {
             cc = MailAddress.parse(d.cc).filter { !me.contains($0.addr.lowercased()) && !inTo.contains($0.addr.lowercased()) }
         }
         if to.isEmpty { to = replyTo }   // replying to your own message
+        // Reply from the address it was sent to, when that's one of yours
+        let mine = settings.fromAddresses
+        draft.from = (MailAddress.parse(d.to) + MailAddress.parse(d.cc)).map { $0.addr.lowercased() }.first { mine.contains($0) }
         draft.to = to.map { OutgoingMessage.address($0.name, $0.addr) }.joined(separator: ", ")
         draft.cc = cc.map { OutgoingMessage.address($0.name, $0.addr) }.joined(separator: ", ")
         draft.subject = Self.prefixed("Re:", d.subject)
@@ -922,7 +955,7 @@ final class MailStore {
     }
 
     private func outgoing(_ draft: ComposeDraft) throws -> OutgoingMessage {
-        var out = OutgoingMessage(fromName: settings.fullName, fromAddress: settings.fromAddress,
+        var out = OutgoingMessage(fromName: settings.fullName, fromAddress: draft.from ?? settings.fromAddress,
                                   to: draft.to, cc: draft.cc, bcc: draft.bcc,
                                   subject: draft.subject, body: draft.body)
         out.inReplyTo = draft.inReplyTo

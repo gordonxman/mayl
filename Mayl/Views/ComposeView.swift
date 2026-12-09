@@ -57,6 +57,7 @@ struct ComposeView: View {
             }
             .onChange(of: draft) { _, _ in edited = true }
             .onAppear {
+                store.loadPeople()
                 showBcc = !draft.bcc.isEmpty
                 focus = draft.to.isEmpty ? .to : .body
             }
@@ -64,29 +65,36 @@ struct ComposeView: View {
 
     private var content: some View {
         VStack(spacing: 0) {
-            field("To:", text: $draft.to, .to) {
+            AddressField(label: "To:", text: $draft.to, field: .to, focus: $focus) {
                 Button { showBcc.toggle() } label: { Text("Bcc").font(.caption) }
                     .buttonStyle(.borderless)
                     .help("Show the Bcc field")
             }
             Divider()
-            field("Cc:", text: $draft.cc, .cc)
+            AddressField(label: "Cc:", text: $draft.cc, field: .cc, focus: $focus)
             if showBcc {
                 Divider()
-                field("Bcc:", text: $draft.bcc, .bcc)
+                AddressField(label: "Bcc:", text: $draft.bcc, field: .bcc, focus: $focus)
             }
             Divider()
             field("Subject:", text: $draft.subject, .subject)
             Divider()
             HStack {
-                Text("From:").foregroundStyle(.secondary)
-                Text(OutgoingMessage.address(store.settings.fullName, store.settings.fromAddress))
-                    .foregroundStyle(.secondary)
+                Text("From:").foregroundStyle(.secondary).frame(width: 62, alignment: .trailing)
+                // Only addresses iCloud will send from
+                Picker("From", selection: Binding(
+                    get: { draft.from ?? store.settings.fromAddress },
+                    set: { draft.from = $0 })) {
+                    ForEach(fromChoices, id: \.self) { a in
+                        Text(OutgoingMessage.address(store.settings.fullName, a)).tag(a)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
                 Spacer()
             }
-            .font(.callout)
             .padding(.horizontal, 14)
-            .padding(.vertical, 6)
+            .padding(.vertical, 4)
             if !draft.attachments.isEmpty {
                 Divider()
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -128,6 +136,13 @@ struct ComposeView: View {
         #if os(macOS)
         .frame(minWidth: 480, minHeight: 360)
         #endif
+    }
+
+    private var fromChoices: [String] {
+        var c = store.settings.fromAddresses
+        let current = draft.from ?? store.settings.fromAddress
+        if !c.contains(current) { c.insert(current, at: 0) }
+        return c
     }
 
     private func field<Accessory: View>(_ label: String, text: Binding<String>, _ f: Field,
@@ -179,5 +194,126 @@ struct ComposeView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// To, Cc or Bcc: as you type, people from Contacts (and mail you've had) are suggested
+/// below; click one, or use the arrow keys and Return, to fill in the name and address.
+private struct AddressField<Accessory: View>: View {
+    @Environment(MailStore.self) private var store
+    let label: String
+    @Binding var text: String
+    let field: ComposeView.Field
+    var focus: FocusState<ComposeView.Field?>.Binding
+    @ViewBuilder var accessory: () -> Accessory
+    @State private var highlighted = 0
+    @State private var dismissed = false
+
+    init(label: String, text: Binding<String>, field: ComposeView.Field,
+         focus: FocusState<ComposeView.Field?>.Binding,
+         @ViewBuilder accessory: @escaping () -> Accessory = { EmptyView() }) {
+        self.label = label
+        self._text = text
+        self.field = field
+        self.focus = focus
+        self.accessory = accessory
+    }
+
+    /// What's being typed: the text after the last comma.
+    private var fragment: String {
+        String(text.split(separator: ",", omittingEmptySubsequences: false).last ?? "")
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    private var suggestions: [Person] {
+        guard focus.wrappedValue == field, !dismissed, !fragment.contains("<") else { return [] }
+        let already = Set(MailAddress.parse(text).map { $0.addr.lowercased() })
+        return store.people(matching: fragment, excluding: already, limit: 6)
+    }
+
+    var body: some View {
+        let list = suggestions
+        HStack {
+            Text(label).foregroundStyle(.secondary).frame(width: 62, alignment: .trailing)
+            TextField("", text: $text)
+                .textFieldStyle(.plain)
+                .focused(focus, equals: field)
+                #if os(iOS)
+                .keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                #endif
+                .onChange(of: text) { _, _ in highlighted = 0; dismissed = false }
+                .onKeyPress(.downArrow) {
+                    guard !list.isEmpty else { return .ignored }
+                    highlighted = min(highlighted + 1, list.count - 1)
+                    return .handled
+                }
+                .onKeyPress(.upArrow) {
+                    guard !list.isEmpty else { return .ignored }
+                    highlighted = max(highlighted - 1, 0)
+                    return .handled
+                }
+                .onKeyPress(.return) {
+                    guard list.indices.contains(highlighted) else { return .ignored }
+                    choose(list[highlighted])
+                    return .handled
+                }
+                .onKeyPress(.tab) {
+                    guard list.indices.contains(highlighted) else { return .ignored }
+                    choose(list[highlighted])
+                    return .handled
+                }
+                .onKeyPress(.escape) {
+                    guard !list.isEmpty else { return .ignored }
+                    dismissed = true
+                    return .handled
+                }
+            accessory()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .overlay(alignment: .topLeading) {
+            if !list.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(list.enumerated()), id: \.element.id) { i, p in
+                        Button { choose(p) } label: {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(p.name.isEmpty ? p.address : p.name)
+                                if !p.name.isEmpty {
+                                    Text(p.address).font(.caption).foregroundStyle(i == highlighted ? .white.opacity(0.85) : .secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .foregroundStyle(i == highlighted ? .white : .primary)
+                            .background(i == highlighted ? Color.accentColor : .clear,
+                                        in: RoundedRectangle(cornerRadius: 5))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { if $0 { highlighted = i } }
+                    }
+                }
+                .padding(4)
+                .frame(width: 320)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.separator))
+                .shadow(radius: 8, y: 3)
+                .offset(x: 80, y: 32)
+            }
+        }
+        .zIndex(list.isEmpty ? 0 : 10)
+    }
+
+    /// Replaces what's being typed with the person, ready for the next address.
+    private func choose(_ p: Person) {
+        var parts = text.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        if !parts.isEmpty { parts.removeLast() }
+        parts = parts.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        parts.append(p.formatted)
+        text = parts.joined(separator: ", ") + ", "
+        highlighted = 0
     }
 }
