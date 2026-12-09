@@ -86,20 +86,21 @@ private struct MessageContent: View {
     }
 
     private var header: some View {
+        // As in Mail: photo, sender, mailbox and time; subject; To and Cc
         HStack(alignment: .top, spacing: 12) {
-            Avatar(name: detail.sender)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(detail.sender).font(.headline).textSelection(.enabled)
-                    if !detail.fromName.isEmpty {
-                        Text(detail.fromAddress).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
+            Avatar(name: detail.sender, address: detail.fromAddress)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 20) {
+                    AddressChip(name: detail.fromName, address: detail.fromAddress,
+                                font: .title3.weight(.semibold), color: .primary)
                     Spacer()
-                    Text(detail.date.formatted(date: .abbreviated, time: .shortened))
-                        .font(.subheadline).foregroundStyle(.secondary)
+                    Label(mailboxName, systemImage: "folder")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text(when).foregroundStyle(.secondary).monospacedDigit()
                 }
                 Text(detail.subject.isEmpty ? "(No Subject)" : detail.subject)
-                    .font(.subheadline.weight(.semibold)).textSelection(.enabled)
+                    .textSelection(.enabled)
                 if !detail.to.isEmpty { addressLine("To:", detail.to) }
                 if !detail.cc.isEmpty { addressLine("Cc:", detail.cc) }
                 if !detail.replyTo.isEmpty, MailAddress.parse(detail.replyTo).first?.addr.lowercased() != detail.fromAddress.lowercased() {
@@ -111,14 +112,30 @@ private struct MessageContent: View {
         .padding(.vertical, 14)
     }
 
+    /// "To:" and each person as a name with a menu, wrapping onto more lines as needed.
     private func addressLine(_ label: String, _ value: String) -> some View {
-        let names = MailAddress.parse(value).map { $0.name.isEmpty ? $0.addr : $0.name }
-        let tag = Text(label + " ").foregroundStyle(.secondary)
-        return Text("\(tag)\(names.joined(separator: ", "))")
-            .font(.subheadline)
-            .lineLimit(2)
-            .textSelection(.enabled)
-            .help(value)
+        let people = MailAddress.parse(value)
+        return FlowLayout(spacing: 2, lineSpacing: 2) {
+            Text(label).padding(.trailing, 8)
+            ForEach(Array(people.enumerated()), id: \.offset) { i, p in
+                HStack(spacing: 0) {
+                    AddressChip(name: p.name, address: p.addr)
+                    if i < people.count - 1 { Text(",").foregroundStyle(.secondary) }
+                }
+            }
+        }
+    }
+
+    /// "Inbox - iCloud", as in Mail.
+    private var mailboxName: String {
+        (store.folders.first { $0.name == detail.folder }?.displayName ?? detail.folder) + " - iCloud"
+    }
+
+    /// The time today; the date and time otherwise.
+    private var when: String {
+        Calendar.current.isDateInToday(detail.date)
+            ? detail.date.formatted(date: .omitted, time: .shortened)
+            : detail.date.formatted(date: .abbreviated, time: .shortened)
     }
 
     private var attachments: some View {
@@ -164,7 +181,7 @@ private struct MessageContent: View {
             """
     }
 
-    private func openExternally(_ url: URL) {
+    fileprivate func openExternally(_ url: URL) {
         #if os(macOS)
         NSWorkspace.shared.open(url)
         #else
@@ -226,12 +243,31 @@ private struct Banner<Buttons: View>: View {
 
 struct Avatar: View {
     let name: String
+    var address = ""
+    @State private var photo: Image?
 
     var body: some View {
-        Circle()
-            .fill(LinearGradient(colors: [Color(white: 0.68), Color(white: 0.5)], startPoint: .top, endPoint: .bottom))
-            .frame(width: 40, height: 40)
-            .overlay(Text(initials).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white))
+        Group {
+            if let photo {
+                photo.resizable().scaledToFill()
+            } else {
+                Circle()
+                    .fill(LinearGradient(colors: [Color(white: 0.68), Color(white: 0.5)], startPoint: .top, endPoint: .bottom))
+                    .overlay(Text(initials).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white))
+            }
+        }
+        .frame(width: 46, height: 46)
+        .clipShape(Circle())
+        .task(id: address) {
+            // Their Contacts photo, when they have one
+            photo = nil
+            guard let data = await ContactsBook.photo(for: address) else { return }
+            #if os(macOS)
+            if let img = NSImage(data: data) { photo = Image(nsImage: img) }
+            #else
+            if let img = UIImage(data: data) { photo = Image(uiImage: img) }
+            #endif
+        }
     }
 
     private var initials: String {
@@ -354,4 +390,104 @@ struct MessageWebView: PlatformViewRepresentable {
     }
     func updateUIView(_ web: WKWebView, context: Context) { update(web, context) }
     #endif
+}
+
+/// A person in the message header, shown by name; clicking it opens a menu, as in Mail:
+/// their addresses from Contacts (the one used ticked), copy, block, new email, their
+/// contact card, and a search for their mail.
+private struct AddressChip: View {
+    @Environment(MailStore.self) private var store
+    @Environment(\.openURL) private var openURL
+    let name: String
+    let address: String
+    var font: Font = .body
+    var color: Color = .secondary
+
+    var body: some View {
+        let shown = name.isEmpty ? address : name
+        Menu {
+            ForEach(store.addresses(sameContactAs: address), id: \.self) { a in
+                Button { copy(a) } label: {
+                    if a == address.lowercased() { Label(a, systemImage: "checkmark") } else { Text(a) }
+                }
+            }
+            Divider()
+            Button("Copy Address") { copy(OutgoingMessage.address(name, address)) }
+            if store.isBlocked(address) {
+                Button("Unblock Sender") { store.removeSender(address.lowercased(), from: .blocked) }
+            } else if !store.myAddresses.contains(address.lowercased()) {
+                Button("Block Sender") { store.addSenders([address.lowercased()], to: .blocked) }
+            }
+            Button("New Email") { store.compose(to: OutgoingMessage.address(name, address)) }
+            Divider()
+            #if os(macOS)
+            if let c = store.contact(for: address), !c.contactID.isEmpty,
+               let url = URL(string: "addressbook://" + c.contactID) {
+                Button("Show Contact Card") { openURL(url) }
+            }
+            #endif
+            Button("Search for “\(shown)”") { store.searchFor(name, address: address) }
+        } label: {
+            Text(shown).font(font).foregroundStyle(color)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(address)
+        .onAppear { store.loadPeople() }
+    }
+
+    private func copy(_ s: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(s, forType: .string)
+        #else
+        UIPasteboard.general.string = s
+        #endif
+    }
+}
+
+/// Lays views out left to right, wrapping onto new lines, like text.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 4
+    var lineSpacing: CGFloat = 2
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        let width = rows.map(\.width).max() ?? 0
+        let height = rows.map(\.height).reduce(0, +) + lineSpacing * CGFloat(max(0, rows.count - 1))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for i in row.items {
+                let s = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y + (row.height - s.height) / 2), proposal: .unspecified)
+                x += s.width + spacing
+            }
+            y += row.height + lineSpacing
+        }
+    }
+
+    private struct Row { var items: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows = [Row()]
+        for i in subviews.indices {
+            let s = subviews[i].sizeThatFits(.unspecified)
+            if !rows[rows.count - 1].items.isEmpty && rows[rows.count - 1].width + spacing + s.width > width {
+                rows.append(Row())
+            }
+            var r = rows[rows.count - 1]
+            r.width += (r.items.isEmpty ? 0 : spacing) + s.width
+            r.height = max(r.height, s.height)
+            r.items.append(i)
+            rows[rows.count - 1] = r
+        }
+        return rows
+    }
 }

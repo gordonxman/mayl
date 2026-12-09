@@ -189,11 +189,23 @@ enum SenderList {
 struct Person: Hashable, Identifiable {
     var name: String
     var address: String
+    var contactID = ""      // the Contacts card it's from, if any
     var id: String { address }
     var formatted: String { OutgoingMessage.address(name, address) }
 }
 
 enum ContactsBook {
+    /// The Contacts photo for this address, if there is one.
+    static func photo(for address: String) async -> Data? {
+        guard CNContactStore.authorizationStatus(for: .contacts) == .authorized, address.contains("@") else { return nil }
+        return await Task.detached {
+            let keys = [CNContactThumbnailImageDataKey] as [CNKeyDescriptor]
+            let pred = CNContact.predicateForContacts(matchingEmailAddress: address)
+            return (try? CNContactStore().unifiedContacts(matching: pred, keysToFetch: keys))?
+                .lazy.compactMap(\.thumbnailImageData).first
+        }.value
+    }
+
     /// Everyone in Contacts with an email address (one entry per address).
     static func people() async -> [Person] {
         let store = CNContactStore()
@@ -206,7 +218,8 @@ enum ContactsBook {
             try? store.enumerateContacts(with: req) { c, _ in
                 let name = [c.givenName, c.familyName].filter { !$0.isEmpty }.joined(separator: " ")
                 for e in c.emailAddresses {
-                    out.append(Person(name: name.isEmpty ? c.organizationName : name, address: (e.value as String).lowercased()))
+                    out.append(Person(name: name.isEmpty ? c.organizationName : name,
+                                      address: (e.value as String).lowercased(), contactID: c.identifier))
                 }
             }
             return out

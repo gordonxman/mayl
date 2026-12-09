@@ -150,6 +150,26 @@ final class MailStore {
         Task { contactPeople = await ContactsBook.people() }
     }
 
+    /// The Contacts card with this address, if any.
+    func contact(for address: String) -> Person? {
+        let a = address.lowercased()
+        return contactPeople?.first { $0.address == a }
+    }
+
+    /// Every address on the same Contacts card as this one (just it, if none).
+    func addresses(sameContactAs address: String) -> [String] {
+        let a = address.lowercased()
+        guard let id = contact(for: a)?.contactID, !id.isEmpty else { return [a] }
+        return contactPeople?.filter { $0.contactID == id }.map(\.address) ?? [a]
+    }
+
+    /// Searches every mailbox for mail from this person.
+    func searchFor(_ name: String, address: String) {
+        search = ""
+        searchTokens = [SearchToken(kind: .person, value: address.lowercased(), name: name)]
+        selectedFolder = Self.allMailboxes
+    }
+
     /// People to suggest for what's typed in To, Cc or Bcc: Contacts first, then people
     /// you've had mail with. Matches the start of any word of the name, or the address.
     func people(matching q: String, excluding: Set<String> = [], limit: Int = 8) -> [Person] {
