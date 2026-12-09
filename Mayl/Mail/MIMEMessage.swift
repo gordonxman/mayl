@@ -228,6 +228,8 @@ struct OutgoingMessage {
     var subject: String
     var body: String
     var attachments: [(name: String, data: Data)] = []
+    /// HTML version of the body (replies and forwards quote the original as HTML).
+    var html: String?
     var inReplyTo: String?
     var references: String?
     var messageID: String
@@ -261,8 +263,17 @@ struct OutgoingMessage {
         h.append("MIME-Version: 1.0")
         h.append("X-Mailer: Mayl")
 
-        let textPart = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+        var textPart = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
             + Self.quotedPrintable(body)
+        if let html {
+            // Text and HTML versions of the same message
+            let alt = "Mayl-alt-" + UUID().uuidString
+            textPart = "Content-Type: multipart/alternative; boundary=\"\(alt)\"\r\n\r\n"
+                + "--\(alt)\r\n" + textPart + "\r\n"
+                + "--\(alt)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                + Data(html.utf8).base64EncodedString(options: [.lineLength76Characters, .endLineWithCarriageReturn, .endLineWithLineFeed])
+                + "\r\n--\(alt)--\r\n"
+        }
         var out: String
         if attachments.isEmpty {
             out = h.joined(separator: "\r\n") + "\r\n" + textPart + "\r\n"

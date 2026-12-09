@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 import UniformTypeIdentifiers
 
 struct ComposeView: View {
@@ -12,6 +13,7 @@ struct ComposeView: View {
     @State private var importing = false
     @State private var confirmClose = false
     @State private var edited = false
+    @State private var quoteHeight: CGFloat = 200
     @FocusState private var focus: Field?
 
     enum Field { case to, cc, bcc, subject, body }
@@ -122,20 +124,40 @@ struct ComposeView: View {
                 }
             }
             Divider()
-            TextEditor(text: $draft.body)
-                .font(.body)
-                .scrollContentBackground(.hidden)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 8)
-                .focused($focus, equals: .body)
-                .dropDestination(for: URL.self) { urls, _ in
-                    attach(urls)
-                    return true
+            if let quote = draft.quote {
+                // A reply or forward: what you write, then the original as it looked (as in Mail)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        editor
+                            .scrollDisabled(true)
+                            .frame(minHeight: 90)
+                            .fixedSize(horizontal: false, vertical: true)
+                        QuoteView(html: quote.quotedHTML, height: $quoteHeight)
+                            .frame(height: quoteHeight)
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 14)
+                    }
                 }
+            } else {
+                editor
+            }
         }
         #if os(macOS)
         .frame(minWidth: 480, minHeight: 360)
         #endif
+    }
+
+    private var editor: some View {
+        TextEditor(text: $draft.body)
+            .font(.body)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .focused($focus, equals: .body)
+            .dropDestination(for: URL.self) { urls, _ in
+                attach(urls)
+                return true
+            }
     }
 
     private var fromChoices: [String] {
@@ -355,4 +377,73 @@ private struct AddressField<Accessory: View>: View {
 /// Holds an NSEvent monitor for a view (a class, so the view can change it).
 final class KeyMonitor {
     var token: Any?
+}
+
+/// The quoted original in a reply or forward, rendered as HTML at its full height, so it
+/// scrolls with what you write.
+private struct QuoteView: PlatformViewRepresentable {
+    let html: String
+    @Binding var height: CGFloat
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var parent: QuoteView
+        var lastHTML = ""
+        init(_ parent: QuoteView) { self.parent = parent }
+
+        func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
+            measure(web)
+            // Images can arrive after the page: measure again shortly
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.measure(web) }
+        }
+
+        func measure(_ web: WKWebView) {
+            web.evaluateJavaScript("document.documentElement.scrollHeight") { value, _ in
+                if let h = value as? CGFloat, h > 0, abs(h - self.parent.height) > 1 { self.parent.height = h }
+            }
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            // Links in the quote aren't followed from here
+            decisionHandler(action.navigationType == .linkActivated ? .cancel : .allow)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    private func make(_ context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        config.websiteDataStore = .nonPersistent()
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = context.coordinator
+        #if os(macOS)
+        web.setValue(false, forKey: "drawsBackground")
+        #else
+        web.isOpaque = false
+        web.scrollView.isScrollEnabled = false
+        #endif
+        return web
+    }
+
+    private func update(_ web: WKWebView, _ context: Context) {
+        context.coordinator.parent = self
+        guard context.coordinator.lastHTML != html else { return }
+        context.coordinator.lastHTML = html
+        web.loadHTMLString("""
+            <meta charset="utf-8"><style>
+            :root { color-scheme: light; } html, body { margin: 0; overflow: hidden; }
+            body { font: -apple-system-body; font-family: -apple-system, sans-serif; overflow-wrap: anywhere; }
+            img { max-width: 100%; height: auto; }
+            </style>
+            """ + html, baseURL: nil)
+    }
+
+    #if os(macOS)
+    func makeNSView(context: Context) -> WKWebView { make(context) }
+    func updateNSView(_ web: WKWebView, context: Context) { update(web, context) }
+    #else
+    func makeUIView(context: Context) -> WKWebView { make(context) }
+    func updateUIView(_ web: WKWebView, context: Context) { update(web, context) }
+    #endif
 }

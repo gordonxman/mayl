@@ -141,6 +141,44 @@ struct ComposeDraft: Codable, Hashable, Identifiable {
     var originalFolder: String?     // the message replied to / forwarded / the saved draft
     var originalUID: Int?
     var from: String?               // nil: the Send From address in Settings
+    var quote: QuotedOriginal?      // the message replied to or forwarded, shown below what you write
+}
+
+/// The original message in a reply or forward, kept as HTML so it looks as it did (as in
+/// Mail), with a plain-text copy for the text part of what's sent.
+struct QuotedOriginal: Codable, Hashable {
+    var intro: String       // "On 9 Dec 2026, at 1:30 pm, Alli Black wrote:" or the forward header
+    var html: String        // the original's HTML (or its text, escaped)
+    var plain: String       // the original's text
+
+    /// The quote as HTML: the intro and the original beside a blue bar.
+    var quotedHTML: String {
+        """
+        <blockquote type="cite" style="margin: 0 0 0 4px; padding-left: 10px; border-left: 2px solid #5856d6;">\
+        <div style="color: #5856d6;">\(TextTools.htmlEscape(intro).replacingOccurrences(of: "\n", with: "<br>"))</div><br>\
+        \(Self.bodyContent(html))</blockquote>
+        """
+    }
+
+    /// The quote as text: the intro, then each line of the original after "> ".
+    var quotedPlain: String {
+        let lines = plain.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.hasPrefix(">") ? ">" + $0 : "> " + $0 }
+        return intro + "\n\n" + lines.joined(separator: "\n")
+    }
+
+    /// What's inside <body> (with any <style> from <head>), so it can sit inside a reply.
+    static func bodyContent(_ html: String) -> String {
+        let lower = html.lowercased()
+        guard let b = lower.range(of: "<body") else { return html }
+        let styles = (try? NSRegularExpression(pattern: "<style[\\s\\S]*?</style>", options: .caseInsensitive))
+            .map { rx in rx.matches(in: html, range: NSRange(html.startIndex..<b.lowerBound, in: html))
+                .compactMap { Range($0.range, in: html).map { String(html[$0]) } }.joined() } ?? ""
+        guard let open = lower[b.upperBound...].firstIndex(of: ">") else { return html }
+        let start = html.index(after: open)
+        let end = lower.range(of: "</body>", options: .backwards)?.lowerBound ?? html.endIndex
+        return styles + String(html[start..<max(start, end)])
+    }
 }
 
 struct DraftAttachment: Codable, Hashable, Identifiable {

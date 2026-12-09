@@ -953,6 +953,11 @@ final class MailStore {
         compose(d)
     }
 
+    /// Text as HTML that keeps its lines.
+    static func textAsHTML(_ text: String) -> String {
+        "<div style=\"white-space: pre-wrap\">" + TextTools.htmlEscape(text) + "</div>"
+    }
+
     private static let replyDate: DateFormatter = {
         let f = DateFormatter()
         f.dateStyle = .medium
@@ -985,9 +990,11 @@ final class MailStore {
         draft.references = [d.references, d.messageID].filter { !$0.isEmpty }.joined(separator: " ")
         draft.originalFolder = d.folder
         draft.originalUID = d.uid
-        let quoted = d.body.plain.split(separator: "\n", omittingEmptySubsequences: false)
-            .map { $0.hasPrefix(">") ? ">" + $0 : "> " + $0 }.joined(separator: "\n")
-        draft.body = "\n\nOn \(Self.replyDate.string(from: d.date)), \(d.from) wrote:\n\n\(quoted)\n"
+        // The original stays as it looked, below a blue bar, as in Mail
+        draft.quote = QuotedOriginal(
+            intro: "On \(Self.replyDate.string(from: d.date)), \(d.sender) wrote:",
+            html: d.body.html ?? Self.textAsHTML(d.body.plain), plain: d.body.plain)
+        draft.body = "\n\n"
         compose(draft)
     }
 
@@ -998,9 +1005,10 @@ final class MailStore {
         draft.subject = Self.prefixed("Fwd:", d.subject)
         draft.originalFolder = d.folder
         draft.originalUID = d.uid
-        var header = "From: \(d.from)\nSubject: \(d.subject)\nDate: \(Self.replyDate.string(from: d.date))\nTo: \(d.to)\n"
-        if !d.cc.isEmpty { header += "Cc: \(d.cc)\n" }
-        draft.body = "\n\nBegin forwarded message:\n\n\(header)\n\(d.body.plain)\n"
+        var header = "Begin forwarded message:\n\nFrom: \(d.from)\nSubject: \(d.subject)\nDate: \(Self.replyDate.string(from: d.date))\nTo: \(d.to)"
+        if !d.cc.isEmpty { header += "\nCc: \(d.cc)" }
+        draft.quote = QuotedOriginal(intro: header, html: d.body.html ?? Self.textAsHTML(d.body.plain), plain: d.body.plain)
+        draft.body = "\n\n"
         draft.attachments = d.body.attachments.compactMap { Self.saveTemp($0) }
         compose(draft)
     }
@@ -1030,9 +1038,23 @@ final class MailStore {
     }
 
     private func outgoing(_ draft: ComposeDraft) throws -> OutgoingMessage {
+        var body = draft.body
+        if let q = draft.quote {
+            // What you wrote, then the original: as text, and as HTML that keeps its look
+            body = draft.body.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n" + q.quotedPlain + "\n"
+        }
         var out = OutgoingMessage(fromName: settings.fullName, fromAddress: draft.from ?? settings.fromAddress,
                                   to: draft.to, cc: draft.cc, bcc: draft.bcc,
-                                  subject: draft.subject, body: draft.body)
+                                  subject: draft.subject, body: body)
+        if let q = draft.quote {
+            let mine = TextTools.htmlEscape(draft.body.trimmingCharacters(in: .whitespacesAndNewlines))
+                .replacingOccurrences(of: "\n", with: "<br>")
+            out.html = """
+                <html><head><meta charset="utf-8"></head>\
+                <body style="font-family: -apple-system, Helvetica, sans-serif; font-size: 13px; overflow-wrap: anywhere;">\
+                <div>\(mine)</div><br>\(q.quotedHTML)</body></html>
+                """
+        }
         out.inReplyTo = draft.inReplyTo
         out.references = draft.references
         out.attachments = try draft.attachments.map { a in
