@@ -415,7 +415,7 @@ private struct QuoteView: PlatformViewRepresentable {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.websiteDataStore = .nonPersistent()
-        let web = WKWebView(frame: .zero, configuration: config)
+        let web = QuoteWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         #if os(macOS)
         web.setValue(false, forKey: "drawsBackground")
@@ -445,5 +445,15 @@ private struct QuoteView: PlatformViewRepresentable {
     #else
     func makeUIView(context: Context) -> WKWebView { make(context) }
     func updateUIView(_ web: WKWebView, context: Context) { update(web, context) }
+    #endif
+}
+
+/// The quote is shown at its full height inside the compose window's scroll view, so it
+/// mustn't keep the scroll wheel to itself: it hands scrolling on to the window.
+final class QuoteWebView: WKWebView {
+    #if os(macOS)
+    override func scrollWheel(with event: NSEvent) {
+        nextResponder?.scrollWheel(with: event)
+    }
     #endif
 }
