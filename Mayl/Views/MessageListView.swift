@@ -212,6 +212,23 @@ struct MessageRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 5)
+        // A fixed height worked out from the text size, never from the content: the list
+        // keeps the first height it measures for a row, and a row that arrives (new mail)
+        // before its text is laid out was being cut to one line
+        .frame(height: Self.height(size), alignment: .top)
+        .clipped()
+    }
+
+    /// Four lines of text (sender, subject, two of preview), the gaps between them and padding.
+    static func height(_ size: CGFloat) -> CGFloat {
+        #if os(macOS)
+        let f = NSFont.systemFont(ofSize: size)
+        let line = ceil(f.ascender - f.descender + f.leading)
+        #else
+        let f = UIFont.systemFont(ofSize: size)
+        let line = ceil(f.lineHeight)
+        #endif
+        return line * 4 + 2 * 3 + 5 * 2
     }
 
     /// Sent and Drafts show who it's to, like Mail.
