@@ -152,17 +152,21 @@ struct MessageRow: View {
                         Image(systemName: "flag.fill").font(.caption).foregroundStyle(.orange)
                     }
                 }
-                Text(message.preview.isEmpty ? " " : message.preview)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                // Always two lines, so every row is the same height (macOS lists can keep a
+                // stale height for a row whose content changes, cutting it off)
                 if let junk = message.junk, role != .junk {
-                    Label(junk, systemImage: "xmark.bin")
-                        .font(.caption)
+                    Text("Spam: " + junk)
+                        .font(.subheadline)
                         .foregroundStyle(.brown)
-                        .lineLimit(1)
+                        .lineLimit(2, reservesSpace: true)
+                } else {
+                    Text(message.preview)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2, reservesSpace: true)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 5)
     }

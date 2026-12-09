@@ -80,7 +80,13 @@ private struct MessageContent: View {
                 }
             }
             header
-            if !detail.body.attachments.isEmpty {
+            if detail.partial {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Downloading the whole message…").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal).padding(.bottom, 6)
+            } else if !detail.body.attachments.isEmpty {
                 attachments
             }
             Divider()

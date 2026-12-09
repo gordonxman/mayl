@@ -107,6 +107,12 @@ struct ParsedBody {
     var plain: String
     var attachments: [Attachment]
 
+    init(html: String? = nil, plain: String, attachments: [Attachment] = []) {
+        self.html = html
+        self.plain = plain
+        self.attachments = attachments
+    }
+
     init(raw: Data) {
         let root = MIMEPart(raw: raw)
         let leaves = root.leaves

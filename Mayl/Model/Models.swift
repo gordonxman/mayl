@@ -108,9 +108,11 @@ struct MessageDetail: Identifiable {
     let subject: String
     let messageID: String
     let references: String
-    let body: ParsedBody
+    var body: ParsedBody
     let junk: String?
     let isDraft: Bool
+    /// Shown from the summary while the whole message (and its attachments) downloads.
+    var partial = false
 
     var id: String { "\(folder)/\(uid)" }
     var sender: String { fromName.isEmpty ? fromAddress : fromName }

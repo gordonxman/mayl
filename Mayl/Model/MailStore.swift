@@ -227,24 +227,27 @@ final class MailStore {
         guard let service else { return }
         Task {
             do {
-                folders = try await service.loadFolders()
-                markSpamRead()
-                downloadInbox()
+                // First run: the mailbox list is needed before anything can be listed
+                if folders.isEmpty { folders = try await service.loadFolders() }
                 if selectedFolder == nil || !folders.contains(where: { $0.name == selectedFolder }) {
                     selectedFolder = folders.first?.name
                 }
-                updateBadge()
-                // The Inbox is checked even when another mailbox is open, so spam is moved at once
+                // Lists first, counts after, so a new message and its unread count appear together
+                loadList(quiet: quiet)
                 if let inbox = folders.first(where: { $0.role == .inbox })?.name, inbox != selectedFolder {
+                    // The Inbox is checked even when another mailbox is open, so spam is moved at once
                     let r = try await service.list(inbox, limit: 100, rules: rules)
                     listCache[inbox] = r.messages
-                    if r.movedToJunk > 0 { refreshFolderCounts() }
                 }
+                await listTask?.value
+                folders = try await service.loadFolders()
+                updateBadge()
+                markSpamRead()
+                downloadInbox()
             } catch {
                 if !quiet { report(error) }
             }
         }
-        loadList(quiet: quiet)
     }
 
     /// Spam is always read: anything unread in it (iCloud's own filter puts mail there too)
@@ -287,7 +290,6 @@ final class MailStore {
                 total = r.total
                 listCache[folder] = r.messages
                 selection = selection.filter { uid in r.messages.contains { $0.uid == uid } }
-                if r.movedToJunk > 0 { refreshFolderCounts() }
             } catch {
                 if !Task.isCancelled && !quiet { report(error) }
             }
@@ -335,11 +337,17 @@ final class MailStore {
             loadingDetail = false
             return
         }
-        if detail?.uid == uid && detail?.folder == folder { return }
-        loadingDetail = true
+        if detail?.uid == uid && detail?.folder == folder && detail?.partial == false { return }
         let rules = self.rules
         let wasUnread = summary(uid)?.seen == false
+        let s = summary(uid)
+        loadingDetail = true
         detailTask = Task {
+            // Show what we have straight away, then the whole message with attachments
+            if let quick = await service.quickMessage(uid, in: folder, summary: s, rules: rules), !Task.isCancelled {
+                detail = quick
+                loadingDetail = false
+            }
             do {
                 let d = try await service.message(uid, in: folder, rules: rules, markRead: true)
                 guard !Task.isCancelled else { return }

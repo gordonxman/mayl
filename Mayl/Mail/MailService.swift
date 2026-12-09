@@ -255,6 +255,32 @@ actor MailService {
             try? await actions.store([uid], in: folder, flags: "\\Seen", add: true)
             caches[folder]?.items[uid]?.summary.seen = true
         }
+        return detail(raw: raw, uid: uid, folder: folder, flags: flags, rules: rules, partial: false)
+    }
+
+    /// What can be shown at once, before the whole message is downloaded: the first part
+    /// of the message saved when the list was loaded (headers and text, no attachments),
+    /// or else the list summary. Nil if the whole message is on disk (open that instead).
+    func quickMessage(_ uid: Int, in folder: String, summary: MessageSummary?, rules: JunkRules) -> MessageDetail? {
+        let saved = caches[folder] == nil ? disk.loadList(folder) : nil
+        let flags = role(of: folder) == .drafts ? ["\\Draft"] : []
+        if let validity = caches[folder]?.validity ?? saved?.validity,
+           let cached = disk.raw(folder, validity: validity, uid: uid) {
+            if cached.full { return nil }
+            var d = detail(raw: cached.data, uid: uid, folder: folder, flags: flags, rules: rules, partial: true)
+            d.body.attachments = []
+            return d
+        }
+        guard let s = summary else { return nil }
+        return MessageDetail(
+            uid: uid, folder: folder, fromName: s.fromName, fromAddress: s.fromAddress,
+            from: s.fromName.isEmpty ? s.fromAddress : "\(s.fromName) <\(s.fromAddress)>",
+            to: s.to, cc: "", replyTo: "", date: s.date, subject: s.subject, messageID: "",
+            references: "", body: ParsedBody(plain: s.preview), junk: s.junk,
+            isDraft: !flags.isEmpty, partial: true)
+    }
+
+    private func detail(raw: Data, uid: Int, folder: String, flags: [String], rules: JunkRules, partial: Bool) -> MessageDetail {
         let mail = Mail(raw: raw)
         let from = MailAddress.parse(mail.header("From")).first
         let r = role(of: folder)
@@ -266,7 +292,7 @@ actor MailService {
             date: MailDate.parse(header: mail.header("Date")) ?? Date(),
             subject: mail.header("Subject"), messageID: mail.header("Message-ID"),
             references: mail.header("References"), body: ParsedBody(raw: raw), junk: junk,
-            isDraft: r == .drafts || flags.contains { $0.lowercased() == "\\draft" })
+            isDraft: r == .drafts || flags.contains { $0.lowercased() == "\\draft" }, partial: partial)
     }
 
     // MARK: Changing
