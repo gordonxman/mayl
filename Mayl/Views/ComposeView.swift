@@ -13,6 +13,7 @@ struct ComposeView: View {
     @State private var confirmClose = false
     @State private var edited = false
     @State private var quoteHeight: CGFloat = 200
+    @State private var bodySelection: TextSelection?
     @FocusState private var focus: Field?
 
     enum Field { case to, cc, bcc, subject, body }
@@ -59,6 +60,16 @@ struct ComposeView: View {
                 store.loadPeople()
                 showBcc = !draft.bcc.isEmpty
                 focus = draft.to.isEmpty ? .to : .body
+                if !draft.to.isEmpty {
+                    // Replies and forwards start typing at the very top, as in Mail. Again a
+                    // moment later, once the editor is in the window and can take it.
+                    bodySelection = TextSelection(insertionPoint: draft.body.startIndex)
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 150_000_000)
+                        focus = .body
+                        bodySelection = TextSelection(insertionPoint: draft.body.startIndex)
+                    }
+                }
             }
     }
 
@@ -145,7 +156,7 @@ struct ComposeView: View {
     }
 
     private var editor: some View {
-        TextEditor(text: $draft.body)
+        TextEditor(text: $draft.body, selection: $bodySelection)
             .font(.body)
             .scrollContentBackground(.hidden)
             .padding(.horizontal, 9)
