@@ -1,5 +1,5 @@
 // Draws Mayl's app icon into Mayl/Assets.xcassets/AppIcon.appiconset:
-// a white outline envelope on a black circle (Mac) or black square (iOS masks it).
+// a white outline envelope on a black circle, on a blue square (the system rounds it).
 // Run from the project folder after changing the design:  xcrun swift tools/makeicon.swift
 import AppKit
 
@@ -13,17 +13,16 @@ func render(_ px: Int, circle: Bool) -> Data {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
 
-    // Background: the circle fills 88% of a Mac icon; iOS gets the whole square.
-    let d = circle ? s * 0.88 : s
+    // Background: a blue square to the edges (macOS and iOS round it off; without it macOS
+    // puts the icon on a grey tile), with a black circle filling 88% of it.
+    NSColor(srgbRed: 0, green: 0.48, blue: 1, alpha: 1).setFill()
+    NSRect(x: 0, y: 0, width: s, height: s).fill()
+    let d = s * 0.88
     NSColor.black.setFill()
-    if circle {
-        NSBezierPath(ovalIn: NSRect(x: (s - d) / 2, y: (s - d) / 2, width: d, height: d)).fill()
-    } else {
-        NSRect(x: 0, y: 0, width: s, height: s).fill()
-    }
+    NSBezierPath(ovalIn: NSRect(x: (s - d) / 2, y: (s - d) / 2, width: d, height: d)).fill()
 
     // Envelope, sized from the circle: 68% wide, 48% high.
-    let unit = circle ? d : s * 0.88
+    let unit = d
     let w = unit * 0.68, h = unit * 0.48
     let line = unit * 0.05
     let body = NSRect(x: (s - w) / 2, y: (s - h) / 2, width: w, height: h)
