@@ -74,6 +74,14 @@ final class MailStore {
     var searchResults: [MessageSummary]?
     var searching = false
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+
+    /// The sidebar's Search ▸ All Mailboxes, selected like a mailbox while searching.
+    static let allMailboxes = "§all"
+    var searchingAll: Bool { selectedFolder == Self.allMailboxes }
+    /// All Mailboxes results: list key → where the message really is.
+    @ObservationIgnored private var refs: [Int: (folder: String, uid: Int)] = [:]
+    /// The mailbox to go back to when the search is cleared.
+    @ObservationIgnored private var folderBeforeSearch: String?
     var selection: Set<Int> = [] {
         didSet { if selection != oldValue { selectionChanged() } }
     }
@@ -104,12 +112,13 @@ final class MailStore {
     // MARK: - Derived
 
     var currentFolder: Folder? { folders.first { $0.name == selectedFolder } }
+    var listTitle: String { searchingAll ? "All Mailboxes" : currentFolder?.displayName ?? "Mayl" }
     var currentRole: FolderRole { currentFolder?.role ?? (selectedFolder == "INBOX" ? .inbox : .other) }
     var myAddresses: Set<String> { Set([settings.email, settings.fromAddress].map { $0.lowercased() }) }
 
     var visibleMessages: [MessageSummary] {
         let q = search.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return messages }
+        guard !q.isEmpty, !searchingAll else { return messages }
         let local = messages.filter {
             $0.subject.localizedCaseInsensitiveContains(q) || $0.sender.localizedCaseInsensitiveContains(q)
                 || $0.fromAddress.localizedCaseInsensitiveContains(q) || $0.preview.localizedCaseInsensitiveContains(q)
@@ -149,7 +158,18 @@ final class MailStore {
         searchResults = nil
         searching = false
         let q = search.trimmingCharacters(in: .whitespaces)
+        if q.isEmpty && searchingAll {
+            // Search cleared: back to the mailbox you were in
+            selectedFolder = folderBeforeSearch ?? "INBOX"
+            return
+        }
+        if searchingAll {
+            messages = []
+            total = 0
+            refs = [:]
+        }
         guard !q.isEmpty, let service, let folder = selectedFolder else { return }
+        if folder == Self.allMailboxes { searchAllMailboxes(q, service: service); return }
         searchTask = Task {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled else { return }
@@ -163,6 +183,44 @@ final class MailStore {
                 if !Task.isCancelled { report(error) }
             }
         }
+    }
+
+    private func searchAllMailboxes(_ q: String, service: MailService) {
+        searchTask = Task {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            searching = true
+            defer { if !Task.isCancelled { searching = false } }
+            do {
+                let found = try await service.searchAll(q)
+                guard !Task.isCancelled, searchingAll else { return }
+                var r: [Int: (folder: String, uid: Int)] = [:]
+                messages = found.enumerated().map { i, hit in
+                    var s = hit.summary
+                    r[i + 1] = (hit.folder, s.uid)
+                    s.uid = i + 1
+                    s.mailbox = folders.first { $0.name == hit.folder }?.displayName ?? hit.folder
+                    return s
+                }
+                refs = r
+                total = messages.count
+            } catch {
+                if !Task.isCancelled { report(error) }
+            }
+        }
+    }
+
+    /// Where list keys really are: (mailbox, UIDs) groups.
+    private func locate(_ keys: [Int]) -> [(folder: String, uids: [Int])] {
+        guard searchingAll else { return selectedFolder.map { [($0, keys)] } ?? [] }
+        var groups: [String: [Int]] = [:]
+        var order: [String] = []
+        for k in keys {
+            guard let r = refs[k] else { continue }
+            if groups[r.folder] == nil { order.append(r.folder) }
+            groups[r.folder, default: []].append(r.uid)
+        }
+        return order.map { ($0, groups[$0]!) }
     }
 
     // MARK: - Account
@@ -302,7 +360,7 @@ final class MailStore {
             do {
                 // First run: the mailbox list is needed before anything can be listed
                 if folders.isEmpty { folders = try await service.loadFolders() }
-                if selectedFolder == nil || !folders.contains(where: { $0.name == selectedFolder }) {
+                if !searchingAll, selectedFolder == nil || !folders.contains(where: { $0.name == selectedFolder }) {
                     selectedFolder = folders.first?.name
                 }
                 // Lists first, counts after, so a new message and its unread count appear together
@@ -354,6 +412,7 @@ final class MailStore {
     }
 
     func loadList(quiet: Bool = false) {
+        if searchingAll { if !quiet { searchChanged() }; return }
         guard let service, let folder = selectedFolder else { return }
         listTask?.cancel()
         loadingList = true
@@ -385,6 +444,12 @@ final class MailStore {
         detail = nil
         selection = []
         limit = 100
+        if searchingAll {
+            searchChanged()
+            return
+        }
+        folderBeforeSearch = selectedFolder
+        refs = [:]
         searchChanged()   // the search moves with you to the new mailbox
         let f = selectedFolder ?? ""
         if let m = listCache[f] {
@@ -416,28 +481,32 @@ final class MailStore {
     private func selectionChanged() {
         detailTask?.cancel()
         showRemoteContent = false
-        guard selection.count == 1, let uid = selection.first, let folder = selectedFolder, let service else {
+        guard selection.count == 1, let key = selection.first, let (folder, uids) = locate([key]).first,
+              let uid = uids.first, let service else {
             detail = nil
             loadingDetail = false
             return
         }
         if detail?.uid == uid && detail?.folder == folder && detail?.partial == false { return }
         let rules = self.rules
-        let wasUnread = summary(uid)?.seen == false
-        let s = summary(uid)
+        let wasUnread = summary(key)?.seen == false
+        var s = summary(key)
+        s?.uid = uid
         loadingDetail = true
         detailTask = Task {
             // Show what we have straight away, then the whole message with attachments
-            if let quick = await service.quickMessage(uid, in: folder, summary: s, rules: rules), !Task.isCancelled {
+            if var quick = await service.quickMessage(uid, in: folder, summary: s, rules: rules), !Task.isCancelled {
+                quick.key = key
                 detail = quick
                 loadingDetail = false
             }
             do {
-                let d = try await service.message(uid, in: folder, rules: rules, markRead: true)
+                var d = try await service.message(uid, in: folder, rules: rules, markRead: true)
                 guard !Task.isCancelled else { return }
+                d.key = key
                 detail = d
                 loadingDetail = false
-                if wasUnread { setLocal(uid) { $0.seen = true }; adjustUnread(folder, by: -1) }
+                if wasUnread { setLocal(key) { $0.seen = true }; adjustUnread(folder, by: -1) }
             } catch {
                 guard !Task.isCancelled else { return }
                 loadingDetail = false
@@ -449,7 +518,7 @@ final class MailStore {
     private func setLocal(_ uid: Int, _ change: (inout MessageSummary) -> Void) {
         if let i = messages.firstIndex(where: { $0.uid == uid }) { change(&messages[i]) }
         if let i = searchResults?.firstIndex(where: { $0.uid == uid }) { change(&searchResults![i]) }
-        if let f = selectedFolder { listCache[f] = messages }
+        if let f = selectedFolder, !searchingAll { listCache[f] = messages }
         updateBadge()
     }
 
@@ -493,14 +562,14 @@ final class MailStore {
     private func removeLocally(_ uids: [Int]) {
         let gone = Set(uids)
         let firstIndex = messages.firstIndex { gone.contains($0.uid) }
-        let unread = messages.filter { gone.contains($0.uid) && !$0.seen }.count
+        let unreadKeys = messages.filter { gone.contains($0.uid) && !$0.seen }.map(\.uid)
+        for g in locate(unreadKeys) { adjustUnread(g.folder, by: -g.uids.count) }
         messages.removeAll { gone.contains($0.uid) }
         searchResults?.removeAll { gone.contains($0.uid) }
         total = max(0, total - uids.count)
-        if let f = selectedFolder {
+        if let f = selectedFolder, !searchingAll {
             listCache[f] = messages
             updateBadge()
-            if unread > 0 { adjustUnread(f, by: -unread) }
         }
         if !selection.isDisjoint(with: gone) {
             if let i = firstIndex, !messages.isEmpty {
@@ -511,11 +580,13 @@ final class MailStore {
         }
     }
 
-    private func run(_ uids: [Int], _ op: @escaping (MailService, String) async throws -> Void) {
-        guard let service, let folder = selectedFolder, !uids.isEmpty else { return }
+    /// Runs `op` on iCloud for each mailbox the messages are in, with their real UIDs.
+    private func run(_ keys: [Int], _ op: @escaping (MailService, String, [Int]) async throws -> Void) {
+        let groups = locate(keys)
+        guard let service, !groups.isEmpty else { return }
         Task {
             do {
-                try await op(service, folder)
+                for g in groups { try await op(service, g.folder, g.uids) }
                 refreshFolderCounts()
             } catch {
                 report(error)
@@ -526,9 +597,12 @@ final class MailStore {
 
     func setRead(_ read: Bool, _ uids: [Int]) {
         for uid in uids {
-            if summary(uid)?.seen != read { setLocal(uid) { $0.seen = read }; adjustUnread(selectedFolder ?? "", by: read ? -1 : 1) }
+            if summary(uid)?.seen != read {
+                setLocal(uid) { $0.seen = read }
+                if let f = locate([uid]).first?.folder { adjustUnread(f, by: read ? -1 : 1) }
+            }
         }
-        run(uids) { try await $0.setFlag("\\Seen", read, uids: uids, in: $1) }
+        run(uids) { try await $0.setFlag("\\Seen", read, uids: $2, in: $1) }
     }
 
     func toggleRead(_ uids: [Int]) {
@@ -539,23 +613,25 @@ final class MailStore {
     func toggleFlag(_ uids: [Int]) {
         let flag = uids.contains { summary($0)?.flagged == false }
         for uid in uids { setLocal(uid) { $0.flagged = flag } }
-        run(uids) { try await $0.setFlag("\\Flagged", flag, uids: uids, in: $1) }
+        run(uids) { try await $0.setFlag("\\Flagged", flag, uids: $2, in: $1) }
     }
 
     func move(_ uids: [Int], to dest: String) {
         guard dest != selectedFolder else { return }
         removeLocally(uids)
-        run(uids, { try await $0.move(uids, from: $1, to: dest) })
+        run(uids) { service, folder, real in
+            if folder != dest { try await service.move(real, from: folder, to: dest) }
+        }
     }
 
     func archive(_ uids: [Int]) {
         removeLocally(uids)
-        run(uids, { try await $0.archive(uids, from: $1) })
+        run(uids) { try await $0.archive($2, from: $1) }
     }
 
     func delete(_ uids: [Int]) {
         removeLocally(uids)
-        run(uids) { try await $0.delete(uids, in: $1) }
+        run(uids) { try await $0.delete($2, in: $1) }
     }
 
     /// Moves to Junk and (if that setting is on) blocks the sender, so their mail goes
@@ -566,12 +642,11 @@ final class MailStore {
             let senders = uids.compactMap { summary($0)?.fromAddress.lowercased() }.filter { !$0.isEmpty }
             addSenders(senders, to: .blocked)
         }
-        let unread = uids.filter { summary($0)?.seen == false }
         removeLocally(uids)
-        run(uids, { service, folder in
-            try await service.setFlag("\\Seen", true, uids: unread, in: folder)
-            try await service.move(uids, from: folder, to: junk)
-        })
+        run(uids) { service, folder, real in
+            try await service.setFlag("\\Seen", true, uids: real, in: folder)
+            if folder != junk { try await service.move(real, from: folder, to: junk) }
+        }
     }
 
     /// Back to the Inbox, and always allow the sender so it isn't caught again.
@@ -583,7 +658,7 @@ final class MailStore {
             move(uids, to: inbox)
         } else {
             for uid in uids { setLocal(uid) { $0.junk = nil } }
-            if let d = detail, uids.contains(d.uid) { reloadDetail() }
+            if let d = detail, uids.contains(d.key) { reloadDetail() }
         }
     }
 
@@ -622,7 +697,7 @@ final class MailStore {
     /// Drag and drop: "uid,uid,..." dropped on a mailbox.
     func dropped(_ items: [String], on folder: String) -> Bool {
         let uids = items.flatMap { $0.split(separator: ",").compactMap { Int($0) } }
-        guard !uids.isEmpty, folder != selectedFolder else { return false }
+        guard !uids.isEmpty, folder != selectedFolder, folder != Self.allMailboxes else { return false }
         if folders.first(where: { $0.name == folder })?.role == .junk { markJunk(uids) } else { move(uids, to: folder) }
         return true
     }

@@ -29,16 +29,11 @@ private struct MessageToolbar: ToolbarContent {
         let uids = store.targets()
         let none = uids.isEmpty
         ToolbarItemGroup(placement: .primaryAction) {
-            Button { store.archive(uids) } label: { Label("Archive", systemImage: "archivebox") }
-                .help("Archive").disabled(none)
             Button { store.delete(uids) } label: { Label("Delete", systemImage: "trash") }
                 .help("Delete").disabled(none)
             if store.currentRole == .junk {
                 Button { store.notJunk(uids) } label: { Label("Not Spam", systemImage: "tray.and.arrow.up") }
                     .help("Not Spam: move to Inbox and always allow the sender").disabled(none)
-            } else {
-                Button { store.markJunk(uids) } label: { Label("Spam", systemImage: "xmark.bin") }
-                    .help(store.settings.blockOnJunk ? "Move to Spam and block the sender" : "Move to Spam").disabled(none)
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {
@@ -48,10 +43,6 @@ private struct MessageToolbar: ToolbarContent {
                 .help("Reply All").disabled(store.detail == nil)
             Button { store.forward() } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
                 .help("Forward").disabled(store.detail == nil)
-        }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button { store.toggleFlag(uids) } label: { Label("Flag", systemImage: "flag") }
-                .help("Flag").disabled(none)
         }
     }
 }
@@ -197,8 +188,8 @@ private struct JunkBanner: View {
                     .help("Remote images are blocked in spam so senders can't tell you opened it.")
             }
             if let d = store.detail {
-                Button("Not Spam") { store.notJunk([d.uid]) }
-                if !inJunk { Button("Move to Spam") { store.markJunk([d.uid]) } }
+                Button("Not Spam") { store.notJunk([d.key]) }
+                if !inJunk { Button("Move to Spam") { store.markJunk([d.key]) } }
             }
         }
         if showWhy {

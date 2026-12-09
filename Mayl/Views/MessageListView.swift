@@ -57,7 +57,7 @@ struct MessageListView: View {
                 }
             }
         }
-        .navigationTitle(store.currentFolder?.displayName ?? "Mayl")
+        .navigationTitle(store.listTitle)
         #if os(macOS)
         .navigationSubtitle(subtitle)
         #endif
@@ -161,6 +161,9 @@ struct MessageRow: View {
                         .font(.subheadline)
                         .lineLimit(1)
                     Spacer(minLength: 4)
+                    if let mailbox = message.mailbox {
+                        Text(mailbox).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
                     if message.flagged {
                         Image(systemName: "flag.fill").font(.caption).foregroundStyle(.orange)
                     }
@@ -209,7 +212,7 @@ struct MessageMenu: View {
     var body: some View {
         if !uids.isEmpty {
             let one = uids.count == 1 ? store.summary(uids[0]) : nil
-            if let one, store.detail?.uid == one.uid {
+            if let one, store.detail?.key == one.uid {
                 Button("Reply") { store.reply(all: false) }
                 Button("Reply All") { store.reply(all: true) }
                 Button("Forward") { store.forward() }

@@ -202,6 +202,20 @@ actor MailService {
         return found.reversed().compactMap { cache.items[$0]?.summary }
     }
 
+    /// Searches every mailbox (except Spam and Bin); newest first, with their mailbox.
+    func searchAll(_ text: String, limit: Int = 300) async throws -> [(folder: String, summary: MessageSummary)] {
+        var all: [(folder: String, summary: MessageSummary)] = []
+        for f in folders where f.role != .junk && f.role != .trash {
+            try Task.checkCancellation()
+            do {
+                all += try await search(text, in: f.name, limit: 100).map { (f.name, $0) }
+            } catch MailError.server {
+                continue   // a mailbox iCloud won't open doesn't stop the search
+            }
+        }
+        return Array(all.sorted { $0.summary.date > $1.summary.date }.prefix(limit))
+    }
+
     private func seed(_ folder: String, validity: Int) -> FolderCache {
         var cache = FolderCache(validity: validity)
         guard let saved = disk.loadList(folder), saved.validity == validity else { return cache }

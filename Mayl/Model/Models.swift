@@ -67,7 +67,11 @@ struct Folder: Identifiable, Hashable, Codable {
 }
 
 struct MessageSummary: Identifiable, Hashable, Codable {
-    let uid: Int
+    /// The IMAP UID; in All Mailboxes search results, a key for the list instead (the
+    /// real mailbox and UID are kept in MailStore).
+    var uid: Int
+    /// The mailbox it's in, shown on All Mailboxes search results.
+    var mailbox: String? = nil
     var fromName: String
     var fromAddress: String
     var to: String
@@ -113,6 +117,8 @@ struct MessageDetail: Identifiable {
     let isDraft: Bool
     /// Shown from the summary while the whole message (and its attachments) downloads.
     var partial = false
+    /// The message's key in the list (its UID, except in All Mailboxes search results).
+    var key: Int = 0
 
     var id: String { "\(folder)/\(uid)" }
     var sender: String { fromName.isEmpty ? fromAddress : fromName }

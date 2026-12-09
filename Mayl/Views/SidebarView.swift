@@ -12,6 +12,13 @@ struct SidebarView: View {
     var body: some View {
         @Bindable var store = store
         List(selection: $store.selectedFolder) {
+            // While searching, as in Mail: search every mailbox at once
+            if !store.search.trimmingCharacters(in: .whitespaces).isEmpty {
+                Section("Search") {
+                    Label("All Mailboxes", systemImage: "tray.2")
+                        .tag(MailStore.allMailboxes)
+                }
+            }
             // Everything is in iCloud: the standard mailboxes first, then yours
             Section("iCloud", isExpanded: Binding(
                 get: { !store.collapsedFolders.contains(Self.sectionKey) },
