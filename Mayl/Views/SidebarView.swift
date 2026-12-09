@@ -13,7 +13,7 @@ struct SidebarView: View {
         @Bindable var store = store
         List(selection: $store.selectedFolder) {
             // While searching, as in Mail: search every mailbox at once
-            if !store.search.trimmingCharacters(in: .whitespaces).isEmpty {
+            if store.isSearching {
                 Section("Search") {
                     Label("All Mailboxes", systemImage: "tray.2")
                         .tag(MailStore.allMailboxes)

@@ -39,7 +39,7 @@ struct MessageListView: View {
         }
         .overlay {
             if store.visibleMessages.isEmpty && !store.loadingList && !store.searching {
-                if store.search.isEmpty {
+                if !store.isSearching {
                     ContentUnavailableView("No Messages", systemImage: store.currentFolder?.icon ?? "tray")
                 } else {
                     ContentUnavailableView.search(text: store.search)

@@ -70,6 +70,44 @@ final class MailStore {
     var search = "" {
         didSet { if search != oldValue { searchChanged() } }
     }
+    /// Chips in the search field: a person, "Subject contains" or "Sender contains".
+    var searchTokens: [SearchToken] = [] {
+        didSet { if searchTokens != oldValue { searchChanged() } }
+    }
+    var isSearching: Bool { !search.trimmingCharacters(in: .whitespaces).isEmpty || !searchTokens.isEmpty }
+
+    /// Suggestions under the search field for what's typed: people it matches (from mail
+    /// Mayl has listed), then Subject contains and Sender contains.
+    var searchSuggestions: [SearchToken] {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        var people: [SearchToken] = []
+        var seen = Set<String>()
+        let mail = messages + listCache.values.joined()
+        for m in mail.sorted(by: { $0.date > $1.date }) where people.count < 3 {
+            let addr = m.fromAddress.lowercased()
+            guard addr.contains("@"), !seen.contains(addr),
+                  m.fromName.localizedCaseInsensitiveContains(q) || addr.localizedCaseInsensitiveContains(q) else { continue }
+            seen.insert(addr)
+            people.append(SearchToken(kind: .person, value: addr, name: m.fromName))
+        }
+        return people + [SearchToken(kind: .subject, value: q), SearchToken(kind: .sender, value: q)]
+    }
+
+    /// What to ask iCloud: every chip, plus the typed text anywhere in the message.
+    private var searchCriteria: [(key: String, value: String)] {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        return searchTokens.map(\.criterion) + (q.isEmpty ? [] : [("TEXT", q)])
+    }
+
+    private func matchesSearch(_ m: MessageSummary) -> Bool {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        guard searchTokens.allSatisfy({ $0.matches(m) }) else { return false }
+        return q.isEmpty || m.subject.localizedCaseInsensitiveContains(q) || m.sender.localizedCaseInsensitiveContains(q)
+            || m.fromAddress.localizedCaseInsensitiveContains(q) || m.preview.localizedCaseInsensitiveContains(q)
+            || m.to.localizedCaseInsensitiveContains(q)
+    }
+
     /// What iCloud found for `search` in the open mailbox (nil until it answers).
     var searchResults: [MessageSummary]?
     var searching = false
@@ -117,13 +155,8 @@ final class MailStore {
     var myAddresses: Set<String> { Set([settings.email, settings.fromAddress].map { $0.lowercased() }) }
 
     var visibleMessages: [MessageSummary] {
-        let q = search.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty, !searchingAll else { return messages }
-        let local = messages.filter {
-            $0.subject.localizedCaseInsensitiveContains(q) || $0.sender.localizedCaseInsensitiveContains(q)
-                || $0.fromAddress.localizedCaseInsensitiveContains(q) || $0.preview.localizedCaseInsensitiveContains(q)
-                || $0.to.localizedCaseInsensitiveContains(q)
-        }
+        guard isSearching, !searchingAll else { return messages }
+        let local = messages.filter(matchesSearch)
         guard let found = searchResults else { return local }
         // iCloud's results, plus loaded ones it missed; loaded copies win (they're current)
         var byUID = Dictionary(found.map { ($0.uid, $0) }, uniquingKeysWith: { a, _ in a })
@@ -132,7 +165,7 @@ final class MailStore {
         return byUID.values.sorted { $0.date > $1.date }
     }
 
-    var canLoadMore: Bool { messages.count < total && search.isEmpty }
+    var canLoadMore: Bool { messages.count < total && !isSearching }
 
     var rules: JunkRules {
         var r = JunkRules()
@@ -157,10 +190,13 @@ final class MailStore {
         searchTask?.cancel()
         searchResults = nil
         searching = false
-        let q = search.trimmingCharacters(in: .whitespaces)
-        if q.isEmpty && searchingAll {
-            // Search cleared: back to the mailbox you were in
-            selectedFolder = folderBeforeSearch ?? "INBOX"
+        let criteria = searchCriteria
+        if criteria.isEmpty && searchingAll {
+            // Search cleared: back to the mailbox you were in. Checked a moment later,
+            // because choosing a suggestion clears the text just before adding its chip.
+            Task { @MainActor in
+                if searchCriteria.isEmpty && searchingAll { selectedFolder = folderBeforeSearch ?? "INBOX" }
+            }
             return
         }
         if searchingAll {
@@ -168,15 +204,15 @@ final class MailStore {
             total = 0
             refs = [:]
         }
-        guard !q.isEmpty, let service, let folder = selectedFolder else { return }
-        if folder == Self.allMailboxes { searchAllMailboxes(q, service: service); return }
+        guard !criteria.isEmpty, let service, let folder = selectedFolder else { return }
+        if folder == Self.allMailboxes { searchAllMailboxes(criteria, service: service); return }
         searchTask = Task {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled else { return }
             searching = true
             defer { if !Task.isCancelled { searching = false } }
             do {
-                let found = try await service.search(q, in: folder)
+                let found = try await service.search(criteria, in: folder)
                 guard !Task.isCancelled, selectedFolder == folder else { return }
                 searchResults = found
             } catch {
@@ -185,14 +221,14 @@ final class MailStore {
         }
     }
 
-    private func searchAllMailboxes(_ q: String, service: MailService) {
+    private func searchAllMailboxes(_ criteria: [(key: String, value: String)], service: MailService) {
         searchTask = Task {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled else { return }
             searching = true
             defer { if !Task.isCancelled { searching = false } }
             do {
-                let found = try await service.searchAll(q)
+                let found = try await service.searchAll(criteria)
                 guard !Task.isCancelled, searchingAll else { return }
                 var r: [Int: (folder: String, uid: Int)] = [:]
                 messages = found.enumerated().map { i, hit in

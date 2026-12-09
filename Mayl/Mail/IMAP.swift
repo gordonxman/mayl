@@ -341,6 +341,41 @@ actor IMAPSession {
         }
     }
 
+    enum CommandPart { case text(String), literal(Data) }
+
+    /// A command with any number of literals: each is announced, the server's "+" awaited,
+    /// then its bytes sent.
+    private func command(_ parts: [CommandPart]) async throws -> [IMAPResponse] {
+        guard let s = stream else { throw MailError.closed }
+        tagNo += 1
+        let tag = "M\(tagNo)"
+        var untagged: [IMAPResponse] = []
+        var pending = Data("\(tag) ".utf8)
+        for p in parts {
+            switch p {
+            case .text(let t): pending += Data(t.utf8)
+            case .literal(let d):
+                try await s.write(pending + Data("{\(d.count)}\r\n".utf8))
+                while true {
+                    let r = try await readResponse()
+                    if r.tag == "+" { break }
+                    if r.tag == tag { throw MailError.server("iCloud: " + r.message) }
+                    untagged.append(r)
+                }
+                pending = d
+            }
+        }
+        try await s.write(pending + Data([13, 10]))
+        while true {
+            let r = try await readResponse()
+            if r.tag == tag {
+                if r.values.first?.string?.uppercased() == "OK" { return untagged }
+                throw MailError.server("iCloud: " + r.message)
+            }
+            if r.tag == "*" { untagged.append(r) }
+        }
+    }
+
     private func quote(_ s: String) -> String {
         "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
@@ -500,16 +535,24 @@ actor IMAPSession {
 
     /// UIDs of messages whose headers or text contain `text` (any case), searched by iCloud.
     func search(text: String, in folder: String) async throws -> [Int] {
-        try await locked {
+        try await search([("TEXT", text)], in: folder)
+    }
+
+    /// UIDs of messages matching every criterion, e.g. [("FROM", "alli"), ("SUBJECT", "invoice")].
+    /// Keys are IMAP search keys that take a string (FROM, TO, SUBJECT, BODY, TEXT).
+    func search(_ criteria: [(key: String, value: String)], in folder: String) async throws -> [Int] {
+        guard !criteria.isEmpty else { return [] }
+        return try await locked {
             try await select(folder)
-            // Sent as a literal, so any characters work; plain text again if the server
-            // doesn't take a charset
+            // Values go as literals, so any characters work; quoted plain text again if
+            // the server doesn't take a charset
+            var parts: [CommandPart] = [.text("UID SEARCH CHARSET UTF-8")]
+            for c in criteria { parts += [.text(" \(c.key) "), .literal(Data(c.value.utf8))] }
             let rs: [IMAPResponse]
             do {
-                rs = try await command("UID SEARCH CHARSET UTF-8 TEXT", literal: Data(text.utf8))
-            } catch MailError.server(let m) where text.allSatisfy(\.isASCII) {
-                _ = m
-                rs = try await command("UID SEARCH TEXT \(quote(text))")
+                rs = try await command(parts)
+            } catch MailError.server where criteria.allSatisfy({ $0.value.allSatisfy(\.isASCII) }) {
+                rs = try await command("UID SEARCH " + criteria.map { "\($0.key) \(quote($0.value))" }.joined(separator: " "))
             }
             return rs.filter { $0.keyword == "SEARCH" }.flatMap { $0.values.dropFirst().compactMap(\.int) }
         }

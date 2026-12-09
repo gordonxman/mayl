@@ -173,9 +173,9 @@ actor MailService {
 
     /// Asks iCloud for every message in the folder containing `text` (sender, recipients,
     /// subject or body); returns the newest `limit`, newest first.
-    func search(_ text: String, in folder: String, limit: Int = 200) async throws -> [MessageSummary] {
+    func search(_ criteria: [(key: String, value: String)], in folder: String, limit: Int = 200) async throws -> [MessageSummary] {
         let (validity, _) = try await actions.uids(in: folder)
-        let found = Array(try await actions.search(text: text, in: folder).sorted().suffix(limit))
+        let found = Array(try await actions.search(criteria, in: folder).sorted().suffix(limit))
         guard !found.isEmpty else { return [] }
         var cache = caches[folder] ?? seed(folder, validity: validity)
         if cache.validity != validity { cache = FolderCache(validity: validity) }
@@ -203,12 +203,12 @@ actor MailService {
     }
 
     /// Searches every mailbox (except Spam and Bin); newest first, with their mailbox.
-    func searchAll(_ text: String, limit: Int = 300) async throws -> [(folder: String, summary: MessageSummary)] {
+    func searchAll(_ criteria: [(key: String, value: String)], limit: Int = 300) async throws -> [(folder: String, summary: MessageSummary)] {
         var all: [(folder: String, summary: MessageSummary)] = []
         for f in folders where f.role != .junk && f.role != .trash {
             try Task.checkCancellation()
             do {
-                all += try await search(text, in: f.name, limit: 100).map { (f.name, $0) }
+                all += try await search(criteria, in: f.name, limit: 100).map { (f.name, $0) }
             } catch MailError.server {
                 continue   // a mailbox iCloud won't open doesn't stop the search
             }

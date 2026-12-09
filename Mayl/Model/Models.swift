@@ -148,3 +148,39 @@ struct DraftAttachment: Codable, Hashable, Identifiable {
     var name: String
     var size: Int
 }
+
+/// A search chip in the search field, chosen from the suggestions (as in Mail).
+struct SearchToken: Identifiable, Hashable {
+    enum Kind: Hashable { case person, subject, sender }
+    var kind: Kind
+    var value: String       // an address for a person, else the text typed
+    var name = ""           // a person's name, as shown
+
+    var id: String { "\(kind)|\(value)" }
+
+    var label: String {
+        switch kind {
+        case .person: return name.isEmpty ? value : name
+        case .subject: return "Subject: " + value
+        case .sender: return "Sender: " + value
+        }
+    }
+
+    var icon: String { kind == .subject ? "envelope" : "person.crop.circle" }
+
+    /// The IMAP search criterion.
+    var criterion: (key: String, value: String) {
+        switch kind {
+        case .person, .sender: return ("FROM", value)
+        case .subject: return ("SUBJECT", value)
+        }
+    }
+
+    func matches(_ m: MessageSummary) -> Bool {
+        switch kind {
+        case .person: return m.fromAddress.lowercased() == value.lowercased()
+        case .sender: return m.sender.localizedCaseInsensitiveContains(value) || m.fromAddress.localizedCaseInsensitiveContains(value)
+        case .subject: return m.subject.localizedCaseInsensitiveContains(value)
+        }
+    }
+}

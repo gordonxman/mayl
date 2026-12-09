@@ -97,7 +97,25 @@ struct MainView: View {
         } detail: {
             MessageDetailView()
         }
-        .searchable(text: $store.search, placement: .toolbar, prompt: "Search")
+        .searchable(text: $store.search, tokens: $store.searchTokens, placement: .toolbar, prompt: "Search") { token in
+            Label(token.label, systemImage: token.icon)
+        }
+        .searchSuggestions {
+            // As in Mail: people it matches, then Subject contains and Sender contains
+            ForEach(store.searchSuggestions) { s in
+                Group {
+                    switch s.kind {
+                    case .person:
+                        Label(s.name.isEmpty ? s.value : s.name, systemImage: "person.crop.circle")
+                    case .subject:
+                        Label { Text("\(Text("Subject contains:").foregroundStyle(.secondary)) \(s.value)") } icon: { Image(systemName: "envelope") }
+                    case .sender:
+                        Label { Text("\(Text("Sender contains:").foregroundStyle(.secondary)) \(s.value)") } icon: { Image(systemName: "person.crop.circle") }
+                    }
+                }
+                .searchCompletion(s)
+            }
+        }
         .onAppear {
             store.openComposeWindow = { openWindow(id: "compose", value: $0) }
             store.start()
