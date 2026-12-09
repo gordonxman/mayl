@@ -72,6 +72,8 @@ struct MessageListView: View {
                     .padding(.horizontal, 6)
                 }
                 .sharedBackgroundVisibility(.hidden)
+                // Keeps it out of the buttons' glass bubble
+                ToolbarSpacer(.fixed)
             }
             ToolbarItemGroup {
                 Button { store.refresh() } label: { Label("Get Mail", systemImage: "envelope") }

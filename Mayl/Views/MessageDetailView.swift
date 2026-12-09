@@ -52,14 +52,6 @@ private struct MessageToolbar: ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             Button { store.toggleFlag(uids) } label: { Label("Flag", systemImage: "flag") }
                 .help("Flag").disabled(none)
-            Menu {
-                ForEach(store.folders.filter { $0.name != store.selectedFolder }) { f in
-                    Button { store.move(uids, to: f.name) } label: { Label(f.displayName, systemImage: f.icon) }
-                }
-            } label: {
-                Label("Move To", systemImage: "folder")
-            }
-            .help("Move to a mailbox").disabled(none)
         }
     }
 }
