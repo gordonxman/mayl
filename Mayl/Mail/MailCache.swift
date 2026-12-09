@@ -100,6 +100,18 @@ struct MailCache: Sendable {
         if full { try? fm.removeItem(at: file(folder, validity, uid, full: false)) }
     }
 
+    /// Moves a message's file to another mailbox (it has a new UID there), without copying.
+    func move(_ folder: String, validity: Int, uid: Int, to dest: String, validity newValidity: Int, uid newUID: Int) {
+        for full in [true, false] {
+            let from = file(folder, validity, uid, full: full)
+            guard fm.fileExists(atPath: from.path) else { continue }
+            let to = file(dest, newValidity, newUID, full: full)
+            try? fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? fm.removeItem(at: to)
+            try? fm.moveItem(at: from, to: to)
+        }
+    }
+
     func remove(_ uids: [Int], folder: String, validity: Int) {
         for uid in uids {
             try? fm.removeItem(at: file(folder, validity, uid, full: true))

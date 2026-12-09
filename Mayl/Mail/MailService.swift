@@ -132,11 +132,17 @@ actor MailService {
         }
         // Spam verdicts, worked out again only when the rules have changed
         let checkJunk = ![.junk, .trash, .sent, .drafts].contains(role(of: folder))
-        let key = rules.key
+        // The summary format is part of the key, so a change to how previews are made
+        // redoes them from the saved messages too
+        let key = rules.key + "|summary2"
         for uid in window {
             guard var c = cache.items[uid], c.rulesKey != key else { continue }
+            let raw = disk.raw(folder, validity: validity, uid: uid)
+            if let raw {
+                (c.summary.preview, c.summary.hasAttachments) = TextTools.preview(raw: raw.data)
+            }
             if checkJunk {
-                guard let raw = disk.raw(folder, validity: validity, uid: uid) else { continue }
+                guard let raw else { continue }
                 c.summary.junk = Junk.verdict(Mail(raw: raw.data), rules: rules)
             } else {
                 c.summary.junk = nil
@@ -387,25 +393,77 @@ actor MailService {
         return uids.count
     }
 
-    func move(_ uids: [Int], from folder: String, to dest: String) async throws {
-        guard folder != dest else { return }
-        try await actions.move(uids, from: folder, to: dest)
+    /// Moves messages, and moves them in the cache too: their list entries and downloaded
+    /// files go to the other mailbox under their new UIDs, so nothing is fetched again.
+    /// Returns the moved messages as they now are in `dest` (empty if iCloud didn't say).
+    @discardableResult
+    func move(_ uids: [Int], from folder: String, to dest: String) async throws -> [MessageSummary] {
+        guard folder != dest else { return [] }
+        let moved = try await actions.move(uids, from: folder, to: dest)
+        let saved = disk.loadList(folder)
+        let oldValidity = caches[folder]?.validity ?? saved?.validity
+        // What we knew about each message, from memory or disk
+        var known: [Int: Cached] = [:]
+        for e in saved?.entries ?? [] where uids.contains(e.summary.uid) {
+            known[e.summary.uid] = Cached(summary: e.summary, rulesKey: e.rulesKey)
+        }
+        for uid in uids { if let c = caches[folder]?.items[uid] { known[uid] = c } }
+
+        var arrived: [Cached] = []
+        if let moved, let oldValidity {
+            let checkJunk = ![.junk, .trash, .sent, .drafts].contains(role(of: dest))
+            for (old, new) in moved.uids {
+                disk.move(folder, validity: oldValidity, uid: old, to: dest, validity: moved.validity, uid: new)
+                guard var c = known[old] else { continue }
+                c.summary.uid = new
+                c.summary.mailbox = nil
+                if !checkJunk { c.summary.junk = nil }
+                arrived.append(c)
+            }
+        }
+        // Gone from where they were
         forget(uids, in: folder)
-        caches[dest] = nil
+        if var s = saved {
+            s.entries.removeAll { uids.contains($0.summary.uid) }
+            s.total = max(0, s.total - uids.count)
+            disk.saveList(folder, s)
+        }
+        // Here in their new mailbox
+        if let moved, !arrived.isEmpty {
+            if caches[dest]?.validity == moved.validity {
+                for c in arrived { caches[dest]?.items[c.summary.uid] = c }
+            } else {
+                caches[dest] = nil
+            }
+            var list = disk.loadList(dest).flatMap { $0.validity == moved.validity ? $0 : nil }
+                ?? MailCache.ListFile(validity: moved.validity, total: 0, entries: [])
+            list.entries.removeAll { e in arrived.contains { $0.summary.uid == e.summary.uid } }
+            list.entries += arrived.map { .init(summary: $0.summary, rulesKey: $0.rulesKey) }
+            list.entries.sort { $0.summary.uid > $1.summary.uid }
+            list.total += arrived.count
+            disk.saveList(dest, list)
+        } else {
+            caches[dest] = nil
+        }
+        return arrived.map(\.summary)
     }
 
-    func archive(_ uids: [Int], from folder: String) async throws {
+    @discardableResult
+    func archive(_ uids: [Int], from folder: String) async throws -> (dest: String, moved: [MessageSummary]) {
         let dest = try await ensureFolder(.archive, name: "Archive")
-        try await move(uids, from: folder, to: dest)
+        return (dest, try await move(uids, from: folder, to: dest))
     }
 
     /// Moves to Trash, or deletes for good if they're already in Trash.
-    func delete(_ uids: [Int], in folder: String) async throws {
+    @discardableResult
+    func delete(_ uids: [Int], in folder: String) async throws -> (dest: String, moved: [MessageSummary])? {
         if role(of: folder) == .trash || folderName(for: .trash) == nil {
             try await actions.expunge(uids, in: folder)
             forget(uids, in: folder)
+            return nil
         } else {
-            try await move(uids, from: folder, to: folderName(for: .trash)!)
+            let trash = folderName(for: .trash)!
+            return (trash, try await move(uids, from: folder, to: trash))
         }
     }
 

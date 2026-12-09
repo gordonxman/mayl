@@ -144,6 +144,8 @@ enum TextTools {
     }
     private static let hidden = rx(#"<(script|style|head|title)\b[^>]*>[\s\S]*?</\1\s*>"#)
     private static let comments = rx(#"<!--[\s\S]*?-->"#)
+    /// A style or script cut off by the end of a partly downloaded message.
+    private static let unclosed = rx(#"<(script|style|head)\b[^>]*>[\s\S]*$"#)
     private static let breaks = rx(#"<br\s*/?>"#)
     private static let blockEnds = rx(#"</(p|div|tr|h[1-6]|li|blockquote|table)\s*>"#)
     private static let items = rx(#"<li\b[^>]*>"#)
@@ -156,6 +158,7 @@ enum TextTools {
 
     static func plainText(fromHTML html: String) -> String {
         var s = sub(hidden, html, "")
+        s = sub(unclosed, s, "")
         s = sub(comments, s, "")
         s = s.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: " ")
         s = sub(breaks, s, "\n")

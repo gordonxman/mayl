@@ -721,6 +721,19 @@ final class MailStore {
         }
     }
 
+    /// Messages just moved into `dest` join its list straight away (newest first).
+    private func arrived(_ moved: [MessageSummary], in dest: String) {
+        guard !moved.isEmpty, var list = listCache[dest] ?? disk.loadList(dest)?.entries.map(\.summary) else { return }
+        list.removeAll { m in moved.contains { $0.uid == m.uid } }
+        list = (list + moved).sorted { $0.uid > $1.uid }
+        listCache[dest] = list
+        if selectedFolder == dest {
+            messages = list
+            total += moved.count
+        }
+        updateBadge()
+    }
+
     /// Runs `op` on iCloud for each mailbox the messages are in, with their real UIDs.
     private func run(_ keys: [Int], _ op: @escaping (MailService, String, [Int]) async throws -> Void) {
         let groups = locate(keys)
@@ -761,18 +774,25 @@ final class MailStore {
         guard dest != selectedFolder else { return }
         removeLocally(uids)
         run(uids) { service, folder, real in
-            if folder != dest { try await service.move(real, from: folder, to: dest) }
+            guard folder != dest else { return }
+            let moved = try await service.move(real, from: folder, to: dest)
+            self.arrived(moved, in: dest)
         }
     }
 
     func archive(_ uids: [Int]) {
         removeLocally(uids)
-        run(uids) { try await $0.archive($2, from: $1) }
+        run(uids) { service, folder, real in
+            let r = try await service.archive(real, from: folder)
+            self.arrived(r.moved, in: r.dest)
+        }
     }
 
     func delete(_ uids: [Int]) {
         removeLocally(uids)
-        run(uids) { try await $0.delete($2, in: $1) }
+        run(uids) { service, folder, real in
+            if let r = try await service.delete(real, in: folder) { self.arrived(r.moved, in: r.dest) }
+        }
     }
 
     /// Moves to Junk and (if that setting is on) blocks the sender, so their mail goes
@@ -786,7 +806,10 @@ final class MailStore {
         removeLocally(uids)
         run(uids) { service, folder, real in
             try await service.setFlag("\\Seen", true, uids: real, in: folder)
-            if folder != junk { try await service.move(real, from: folder, to: junk) }
+            if folder != junk {
+                let moved = try await service.move(real, from: folder, to: junk)
+                self.arrived(moved, in: junk)
+            }
         }
     }
 

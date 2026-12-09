@@ -209,6 +209,8 @@ actor IMAPSession {
     private var selected: String?
     private var validity = 0
     private var caps: Set<String> = []
+    /// The text of the last command's tagged OK (COPYUID comes there after a COPY).
+    private var lastOK = ""
     private var busy = false
     private var shutDown = false       // abort() was called: never reconnect
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -334,7 +336,7 @@ actor IMAPSession {
         while true {
             let r = try await readResponse()
             if r.tag == tag {
-                if r.values.first?.string?.uppercased() == "OK" { return untagged }
+                if r.values.first?.string?.uppercased() == "OK" { lastOK = r.text; return untagged }
                 throw MailError.server("iCloud: " + r.message)
             }
             if r.tag == "*" { untagged.append(r) }
@@ -369,7 +371,7 @@ actor IMAPSession {
         while true {
             let r = try await readResponse()
             if r.tag == tag {
-                if r.values.first?.string?.uppercased() == "OK" { return untagged }
+                if r.values.first?.string?.uppercased() == "OK" { lastOK = r.text; return untagged }
                 throw MailError.server("iCloud: " + r.message)
             }
             if r.tag == "*" { untagged.append(r) }
@@ -625,18 +627,45 @@ actor IMAPSession {
         }
     }
 
-    func move(_ uids: [Int], from folder: String, to dest: String) async throws {
-        guard !uids.isEmpty else { return }
-        try await locked {
+    /// Moves messages; returns where they went (old UID → new UID, and the destination's
+    /// UIDVALIDITY) when iCloud says (COPYUID, RFC 4315), else nil.
+    @discardableResult
+    func move(_ uids: [Int], from folder: String, to dest: String) async throws -> (validity: Int, uids: [Int: Int])? {
+        guard !uids.isEmpty else { return nil }
+        return try await locked {
             try await select(folder)
             let set = Self.uidSet(uids)
+            var texts: [String] = []
             if caps.contains("MOVE") {
-                try await command("UID MOVE \(set) \(mailbox(dest))")
+                texts = try await command("UID MOVE \(set) \(mailbox(dest))").map(\.text) + [lastOK]
             } else {
-                try await command("UID COPY \(set) \(mailbox(dest))")
+                _ = try await command("UID COPY \(set) \(mailbox(dest))")
+                texts = [lastOK]
                 try await command("UID STORE \(set) +FLAGS.SILENT (\\Deleted)")
                 try await command(caps.contains("UIDPLUS") ? "UID EXPUNGE \(set)" : "EXPUNGE")
             }
+            return texts.lazy.compactMap(Self.copyUID).first
+        }
+    }
+
+    /// Reads "[COPYUID 1234 5:7,9 101:104]": the destination's UIDVALIDITY, then the old
+    /// and new UIDs in the same order.
+    static func copyUID(_ text: String) -> (validity: Int, uids: [Int: Int])? {
+        guard let r = text.range(of: #"COPYUID\s+(\d+)\s+([\d:,]+)\s+([\d:,]+)"#, options: [.regularExpression, .caseInsensitive])
+        else { return nil }
+        let parts = text[r].split(whereSeparator: \.isWhitespace).map(String.init)
+        guard parts.count == 4, let validity = Int(parts[1]) else { return nil }
+        let old = expand(parts[2]), new = expand(parts[3])
+        guard old.count == new.count, !old.isEmpty else { return nil }
+        return (validity, Dictionary(zip(old, new), uniquingKeysWith: { a, _ in a }))
+    }
+
+    /// "5:7,9" → [5, 6, 7, 9]
+    static func expand(_ set: String) -> [Int] {
+        set.split(separator: ",").flatMap { piece -> [Int] in
+            let ends = piece.split(separator: ":").compactMap { Int($0) }
+            if ends.count == 2 { return ends[0] <= ends[1] ? Array(ends[0]...ends[1]) : Array((ends[1]...ends[0]).reversed()) }
+            return ends
         }
     }
 
