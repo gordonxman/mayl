@@ -18,10 +18,15 @@ struct SidebarView: View {
                 set: { open in
                     if open { store.collapsedFolders.remove(Self.sectionKey) } else { store.collapsedFolders.insert(Self.sectionKey) }
                 })) {
-                ForEach(store.folders.filter { $0.role != .other }) { FolderRow(folder: $0) }
-                ForEach(FolderNode.tree(store.folders.filter { $0.role == .other })) {
+                // Drag a mailbox to reorder it among its neighbours; the order is remembered
+                let standard = store.ordered(store.folders.filter { $0.role != .other }, id: \.name)
+                ForEach(standard) { FolderRow(folder: $0) }
+                    .onMove { store.moveFolders(standard.map(\.name), from: $0, to: $1) }
+                let tree = FolderNode.tree(store.folders.filter { $0.role == .other }, store: store)
+                ForEach(tree) {
                     FolderTreeRow(node: $0, deleting: $deleting)
                 }
+                .onMove { store.moveFolders(tree.map(\.id), from: $0, to: $1) }
             }
         }
         .listStyle(.sidebar)
@@ -90,6 +95,14 @@ struct FolderNode: Identifiable {
     var folder: Folder?          // nil for a parent that only exists as a path
     var children: [FolderNode] = []
 
+    /// The tree with siblings in the order the user dragged them into.
+    @MainActor static func tree(_ folders: [Folder], store: MailStore) -> [FolderNode] {
+        func sort(_ nodes: [FolderNode]) -> [FolderNode] {
+            store.ordered(nodes, id: \.id).map { var n = $0; n.children = sort(n.children); return n }
+        }
+        return sort(tree(folders))
+    }
+
     static func tree(_ folders: [Folder]) -> [FolderNode] {
         var roots: [FolderNode] = []
         for f in folders.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
@@ -134,6 +147,7 @@ private struct FolderTreeRow: View {
                 ForEach(node.children) { child in
                     AnyView(FolderTreeRow(node: child, deleting: $deleting))
                 }
+                .onMove { store.moveFolders(node.children.map(\.id), from: $0, to: $1) }
             } label: {
                 row
             }

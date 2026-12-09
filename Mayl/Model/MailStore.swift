@@ -26,6 +26,28 @@ final class MailStore {
     var collapsedFolders = Set(UserDefaults.standard.stringArray(forKey: "collapsedFolders") ?? []) {
         didSet { UserDefaults.standard.set(collapsedFolders.sorted(), forKey: "collapsedFolders") }
     }
+    /// Mailbox order chosen by dragging. Only the order among siblings matters; mailboxes
+    /// not in it keep their usual place after the ones that are.
+    var folderOrder = UserDefaults.standard.stringArray(forKey: "folderOrder") ?? [] {
+        didSet { UserDefaults.standard.set(folderOrder, forKey: "folderOrder") }
+    }
+
+    /// Sorts sibling mailboxes (by id) into the saved order; a stable sort.
+    func ordered<T>(_ items: [T], id: (T) -> String) -> [T] {
+        let rank = Dictionary(folderOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        return items.enumerated().sorted { a, b in
+            let ra = rank[id(a.element)] ?? Int.max, rb = rank[id(b.element)] ?? Int.max
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    /// Saves a drag among siblings: `ids` is their order as shown.
+    func moveFolders(_ ids: [String], from: IndexSet, to: Int) {
+        var new = ids
+        new.move(fromOffsets: from, toOffset: to)
+        folderOrder = folderOrder.filter { !ids.contains($0) } + new
+    }
+
     var selectedFolder: String? = "INBOX" {
         didSet { if selectedFolder != oldValue { folderChanged() } }
     }
