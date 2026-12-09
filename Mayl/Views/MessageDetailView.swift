@@ -55,6 +55,12 @@ private struct MessageContent: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if store.isBlocked(detail.fromAddress) {
+                // As in Mail
+                Banner(icon: "nosign", text: "This message is from a blocked sender.", tint: .red) {
+                    Button("Unblock") { store.unblock(detail.fromAddress) }
+                }
+            }
             if let reason = detail.junk {
                 JunkBanner(reason: reason, inJunk: store.currentRole == .junk)
             }

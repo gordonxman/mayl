@@ -252,7 +252,7 @@ final class MailStore {
         r.unusedRecipients = settings.unusedRecipients
         r.blocked = blocked
         #if os(macOS)
-        if settings.useAppleBlocklist { r.blocked += appleBlockedAddresses() }
+        if settings.useAppleBlocklist { r.blocked += appleBlocked }
         #endif
         r.allowed = allowed + vips.sorted()
         r.contacts = settings.useContacts ? contacts : []
@@ -915,9 +915,27 @@ final class MailStore {
         saveLists()
     }
 
+    /// Asked for every row in the list, so the patterns are built once per change of the
+    /// blocked list, not each time.
     func isBlocked(_ address: String) -> Bool {
-        PatternSet(rules.blocked).match(address) != nil
+        var list = blocked
+        #if os(macOS)
+        if settings.useAppleBlocklist { list += appleBlocked }
+        #endif
+        if blockedPatterns?.list != list { blockedPatterns = (list, PatternSet(list)) }
+        return blockedPatterns!.set.match(address) != nil
     }
+    @ObservationIgnored private var blockedPatterns: (list: [String], set: PatternSet)?
+    #if os(macOS)
+    /// Apple Mail's blocked senders, read once a minute at most.
+    @ObservationIgnored private var appleBlockedRead: (at: Date, list: [String])?
+    private var appleBlocked: [String] {
+        if let r = appleBlockedRead, Date().timeIntervalSince(r.at) < 60 { return r.list }
+        let list = appleBlockedAddresses()
+        appleBlockedRead = (Date(), list)
+        return list
+    }
+    #endif
 
     func isAllowed(_ address: String) -> Bool {
         PatternSet(allowed).match(address) != nil
@@ -927,6 +945,14 @@ final class MailStore {
         let entries = uids.compactMap { summary($0)?.fromAddress.lowercased() }.filter { $0.contains("@") }
             .map { wholeDomain ? "@" + ($0.split(separator: "@").last.map(String.init) ?? "") : $0 }
         addSenders(entries, to: .blocked)
+    }
+
+    /// Takes the address (and its whole domain, if that's what was blocked) off the blocked list.
+    func unblock(_ address: String) {
+        let a = address.lowercased()
+        let domain = "@" + (a.split(separator: "@").last.map(String.init) ?? "")
+        blocked.removeAll { $0 == a || $0 == domain }
+        saveLists()
     }
 
     func unblockSender(of uids: [Int]) {

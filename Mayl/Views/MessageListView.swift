@@ -10,7 +10,8 @@ struct MessageListView: View {
         @Bindable var store = store
         List(selection: $store.selection) {
             ForEach(store.visibleMessages) { m in
-                MessageRow(message: m, role: store.currentRole, size: store.settings.fontSize)
+                MessageRow(message: m, role: store.currentRole, size: store.settings.fontSize,
+                           blocked: store.isBlocked(m.fromAddress))
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
                         rowTops[m.uid] = y
                     }
@@ -143,6 +144,7 @@ struct MessageRow: View {
     let message: MessageSummary
     let role: FolderRole
     var size: CGFloat = 13
+    var blocked = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
@@ -162,6 +164,13 @@ struct MessageRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
+                    if blocked {
+                        // From a blocked sender, as in Mail
+                        Image(systemName: "nosign")
+                            .font(.system(size: size - 1, weight: .semibold))
+                            .foregroundStyle(.red)
+                            .help("From a blocked sender")
+                    }
                     Text(who)
                         .font(.system(size: size, weight: message.seen ? .semibold : .bold))
                         .lineLimit(1)
