@@ -47,7 +47,7 @@ private struct AccountSettings: View {
             } header: {
                 Text("Bin")
             } footer: {
-                Text("Messages in the Bin that are older than this are erased for good.")
+                Text("Messages are erased for good once they've been in the Bin this long. For messages deleted outside Mayl, days count from the message's date.")
             }
             Section("Sending") {
                 TextField("Your name", text: $store.settings.fullName, prompt: Text("Shown to people you write to"))

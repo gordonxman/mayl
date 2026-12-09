@@ -524,7 +524,7 @@ final class MailStore {
     /// at most once an hour, and whenever the setting changes).
     func emptyBin(force: Bool = false) {
         let days = settings.emptyBinDays
-        guard let service, days > 0 else { return }
+        guard let service else { return }
         if !force, let last = lastBinCheck, Date().timeIntervalSince(last) < 3600 { return }
         lastBinCheck = Date()
         Task {

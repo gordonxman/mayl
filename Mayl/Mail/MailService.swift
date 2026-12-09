@@ -414,6 +414,7 @@ actor MailService {
     func move(_ uids: [Int], from folder: String, to dest: String) async throws -> [MessageSummary] {
         guard folder != dest else { return [] }
         let moved = try await actions.move(uids, from: folder, to: dest)
+        if let moved, role(of: dest) == .trash { putInBin(Array(moved.uids.values), validity: moved.validity) }
         let saved = disk.loadList(folder)
         let oldValidity = caches[folder]?.validity ?? saved?.validity
         // What we knew about each message, from memory or disk
@@ -481,16 +482,39 @@ actor MailService {
         }
     }
 
-    /// Erases messages in the Bin that are `days` old or more (by when they arrived).
+    /// Erases messages that have been in the Bin for `days` or more (0: none, but still
+    /// notes when messages arrived, so the count is right if the setting is turned on).
     /// Returns how many.
     func emptyBin(after days: Int) async throws -> Int {
-        guard days > 0, let bin = folderName(for: .trash) else { return 0 }
-        let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
-        let old = try await actions.before(cutoff, in: bin)
-        guard !old.isEmpty else { return 0 }
-        try await actions.expunge(old, in: bin)
-        forget(old, in: bin)
+        guard let bin = folderName(for: .trash) else { return 0 }
+        let (validity, uids) = try await actions.uids(in: bin)
+        let now = Date()
+        var dates = disk.loadBinDates() ?? .init(validity: validity, since: [:])
+        if dates.validity != validity { dates = .init(validity: validity, since: [:]) }
+        let present = Set(uids)
+        dates.since = dates.since.filter { present.contains($0.key) }
+        // Deleted somewhere else, so when isn't known: counted from the message's own date
+        let unknown = uids.filter { dates.since[$0] == nil }
+        if !unknown.isEmpty {
+            let arrived = try await actions.arrivals(unknown, in: bin)
+            for uid in unknown { dates.since[uid] = arrived[uid] ?? now }
+        }
+        let old = days <= 0 ? [] : uids.filter { now.timeIntervalSince(dates.since[$0]!) >= Double(days) * 86_400 }
+        if !old.isEmpty {
+            try await actions.expunge(old, in: bin)
+            forget(old, in: bin)
+            for uid in old { dates.since[uid] = nil }
+        }
+        disk.saveBinDates(dates)
         return old.count
+    }
+
+    /// Notes that these messages (by their UIDs in the Bin) went in just now.
+    private func putInBin(_ uids: [Int], validity: Int) {
+        var dates = disk.loadBinDates() ?? .init(validity: validity, since: [:])
+        if dates.validity != validity { dates = .init(validity: validity, since: [:]) }
+        for uid in uids { dates.since[uid] = Date() }
+        disk.saveBinDates(dates)
     }
 
     /// Deletes everything in the folder for good (Erase Junk / Erase Deleted Messages).

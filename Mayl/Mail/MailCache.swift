@@ -112,6 +112,16 @@ struct MailCache: Sendable {
         }
     }
 
+    /// When each message went into the Bin (iCloud doesn't record it): set by Mayl when it
+    /// deletes a message, or when it first finds one deleted elsewhere.
+    struct BinDates: Codable {
+        var validity: Int
+        var since: [Int: Date]
+    }
+
+    func loadBinDates() -> BinDates? { read(BinDates.self, root.appendingPathComponent("bin-dates.json")) }
+    func saveBinDates(_ d: BinDates) { write(d, root.appendingPathComponent("bin-dates.json")) }
+
     func remove(_ uids: [Int], folder: String, validity: Int) {
         for uid in uids {
             try? fm.removeItem(at: file(folder, validity, uid, full: true))
