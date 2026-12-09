@@ -1113,7 +1113,10 @@ final class MailStore {
     }
 
     /// Sends the draft. Throws if iCloud didn't take it, so the compose window stays open.
-    func send(_ draft: ComposeDraft) async throws {
+    /// Checks the message and starts sending it, then returns at once so its window can
+    /// close (as in Mail). Throws only if the message can't be sent as it is (no recipients,
+    /// a bad address). If iCloud then refuses it, the message opens again with the reason.
+    func send(_ draft: ComposeDraft) throws {
         guard let service else { throw MailError.other("Mayl isn't signed in to iCloud.") }
         let out = try outgoing(draft)
         guard !out.recipients.isEmpty else { throw MailError.other("Add at least one recipient.") }
@@ -1121,7 +1124,20 @@ final class MailStore {
             .filter { !$0.addr.contains("@") }
         if let b = bad.first { throw MailError.other("“\(b.addr)” isn't an email address.") }
         sending += 1
-        defer { sending -= 1 }
+        Task {
+            defer { sending -= 1 }
+            do {
+                try await deliver(out, draft: draft, service: service)
+            } catch {
+                // Nothing is lost: the message comes back to be sent again
+                let subject = draft.subject.isEmpty ? "your message" : "“\(draft.subject)”"
+                errorMessage = "Couldn't send \(subject): \(error.localizedDescription)"
+                compose(draft)
+            }
+        }
+    }
+
+    private func deliver(_ out: OutgoingMessage, draft: ComposeDraft, service: MailService) async throws {
         try await service.send(out)
         for a in out.recipients { recipientCounts[a.lowercased(), default: 0] += 1 }
         if let folder = draft.originalFolder, let uid = draft.originalUID, folder == selectedFolder {

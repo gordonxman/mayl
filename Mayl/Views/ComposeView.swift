@@ -6,7 +6,6 @@ struct ComposeView: View {
     @Environment(MailStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State var draft: ComposeDraft
-    @State private var sending = false
     @State private var saving = false
     @State private var error: String?
     @State private var showBcc = false
@@ -35,13 +34,11 @@ struct ComposeView: View {
                     }
                     .help("Save to Drafts")
                     .keyboardShortcut("s")
-                    .disabled(saving || sending)
-                    Button { Task { await send() } } label: {
-                        if sending { ProgressView().controlSize(.small) } else { Label("Send", systemImage: "paperplane.fill") }
-                    }
+                    .disabled(saving)
+                    Button { send() } label: { Label("Send", systemImage: "paperplane.fill") }
                     .help("Send")
                     .keyboardShortcut("d", modifiers: [.command, .shift])
-                    .disabled(sending || draft.to.trimmingCharacters(in: .whitespaces).isEmpty
+                    .disabled(draft.to.trimmingCharacters(in: .whitespaces).isEmpty
                               && draft.cc.isEmpty && draft.bcc.isEmpty)
                 }
             }
@@ -196,11 +193,11 @@ struct ComposeView: View {
         }
     }
 
-    private func send() async {
-        sending = true
-        defer { sending = false }
+    /// Closes at once; the message is sent in the background (the toolbar says "Sending").
+    private func send() {
         do {
-            try await store.send(draft)
+            try store.send(draft)
+            edited = false
             dismiss()
         } catch {
             self.error = error.localizedDescription
