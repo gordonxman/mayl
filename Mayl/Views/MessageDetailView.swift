@@ -87,7 +87,7 @@ private struct MessageContent: View {
 
     private var header: some View {
         // As in Mail: photo, sender, mailbox and time; subject; To and Cc
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             Avatar(name: detail.sender, address: detail.fromAddress)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 20) {
@@ -109,7 +109,9 @@ private struct MessageContent: View {
             }
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 14)
+        .padding(.vertical, 6)
+        // The same height as a message row (taller only if there's more to show)
+        .frame(minHeight: store.rowHeight)
     }
 
     /// "To:" and each person as a name with a menu, wrapping onto more lines as needed.
@@ -402,24 +404,38 @@ private struct AddressChip: View {
     let address: String
     var font: Font = .body
     var color: Color = .secondary
+    @State private var hovering = false
 
     var body: some View {
         let shown = name.isEmpty ? address : name
+        let a = address.lowercased()
         Menu {
-            ForEach(store.addresses(sameContactAs: address), id: \.self) { a in
-                Button { copy(a) } label: {
-                    if a == address.lowercased() { Label(a, systemImage: "checkmark") } else { Text(a) }
+            // Their addresses, greyed, with the one this message used ticked
+            ForEach(store.addresses(sameContactAs: address), id: \.self) { other in
+                Button {} label: {
+                    if other == a { Label(other, systemImage: "checkmark") } else { Text(other) }
                 }
+                .disabled(true)
             }
             Divider()
             Button("Copy Address") { copy(OutgoingMessage.address(name, address)) }
+            if store.isVIP(a) {
+                Button("Remove from VIPs") { store.vips.remove(a) }
+            } else {
+                Button("Add to VIPs") { store.vips.insert(a) }
+            }
             if store.isBlocked(address) {
-                Button("Unblock Sender") { store.removeSender(address.lowercased(), from: .blocked) }
-            } else if !store.myAddresses.contains(address.lowercased()) {
-                Button("Block Sender") { store.addSenders([address.lowercased()], to: .blocked) }
+                Button("Unblock Sender") { store.removeSender(a, from: .blocked) }
+            } else if !store.myAddresses.contains(a) {
+                Button("Block Sender") { store.addSenders([a], to: .blocked) }
             }
             Button("New Email") { store.compose(to: OutgoingMessage.address(name, address)) }
             Divider()
+            if store.forgottenRecipients.contains(a) {
+                Button("Add to Previous Recipients List") { store.forgottenRecipients.remove(a) }
+            } else {
+                Button("Remove from Previous Recipients List") { store.forgottenRecipients.insert(a) }
+            }
             #if os(macOS)
             if let c = store.contact(for: address), !c.contactID.isEmpty,
                let url = URL(string: "addressbook://" + c.contactID) {
@@ -428,12 +444,23 @@ private struct AddressChip: View {
             #endif
             Button("Search for “\(shown)”") { store.searchFor(name, address: address) }
         } label: {
-            Text(shown).font(font).foregroundStyle(color)
+            // As in Mail: blue with a chevron when the pointer is over it
+            HStack(spacing: 2) {
+                if store.isVIP(a) { Image(systemName: "star.fill").imageScale(.small) }
+                Text(shown).font(font)
+                if hovering { Image(systemName: "chevron.down").font(.caption2.weight(.bold)) }
+            }
+            .foregroundStyle(hovering ? .white : color)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(hovering ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 4))
+            .padding(.horizontal, -4)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
+        .onHover { hovering = $0 }
         .help(address)
         .onAppear { store.loadPeople() }
     }

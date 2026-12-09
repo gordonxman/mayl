@@ -14,6 +14,15 @@ final class MailStore {
     }
     var blocked = SenderList.read(Paths.blocked)
     var allowed = SenderList.read(Paths.allowed)
+    /// Very important people: their mail is starred and never treated as spam.
+    var vips = Set(UserDefaults.standard.stringArray(forKey: "vips") ?? []) {
+        didSet { UserDefaults.standard.set(vips.sorted(), forKey: "vips"); rulesChanged() }
+    }
+    /// People taken off the address suggestions (Remove from Previous Recipients List).
+    var forgottenRecipients = Set(UserDefaults.standard.stringArray(forKey: "forgottenRecipients") ?? []) {
+        didSet { UserDefaults.standard.set(forgottenRecipients.sorted(), forKey: "forgottenRecipients") }
+    }
+    func isVIP(_ address: String) -> Bool { vips.contains(address.lowercased()) }
 
     // Account
     var connected = false
@@ -132,6 +141,8 @@ final class MailStore {
     // Feedback
     var errorMessage: String?
     var showNewMailbox = false
+    /// Height of a message row, so the open message's header can match it, as in Mail.
+    var rowHeight: CGFloat = 76
 
     // Compose: a window per message on the Mac, a sheet on iPhone/iPad
     var composeSheet: ComposeDraft?
@@ -182,6 +193,7 @@ final class MailStore {
         }
         let mail = (messages + listCache.values.joined()).sorted { $0.date > $1.date }
             .map { Person(name: $0.fromName, address: $0.fromAddress.lowercased()) }
+            .filter { !forgottenRecipients.contains($0.address) }
         var seen = excluding.union(myAddresses)
         var out: [Person] = []
         for p in (contactPeople ?? []) + mail where out.count < limit {
@@ -226,7 +238,7 @@ final class MailStore {
         #if os(macOS)
         if settings.useAppleBlocklist { r.blocked += appleBlockedAddresses() }
         #endif
-        r.allowed = allowed
+        r.allowed = allowed + vips.sorted()
         r.contacts = settings.useContacts ? contacts : []
         return r
     }

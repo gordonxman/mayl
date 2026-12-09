@@ -238,10 +238,10 @@ private struct AddressField<Accessory: View>: View {
             TextField("", text: $text)
                 .textFieldStyle(.plain)
                 .focused(focus, equals: field)
+                .autocorrectionDisabled()
                 #if os(iOS)
                 .keyboardType(.emailAddress)
                 .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
                 #endif
                 .onChange(of: text) { _, _ in highlighted = 0; dismissed = false }
                 .onKeyPress(.downArrow) {

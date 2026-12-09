@@ -9,6 +9,11 @@ struct MessageListView: View {
         List(selection: $store.selection) {
             ForEach(store.visibleMessages) { m in
                 MessageRow(message: m, role: store.currentRole)
+                    // Insets in the row itself, so its measured height is the whole row
+                    .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                        if abs(store.rowHeight - h) > 0.5 { store.rowHeight = h }
+                    }
                     .tag(m.uid)
                     .draggable(store.dragPayload(for: m.uid))
                     .swipeActions(edge: .leading) {
@@ -185,7 +190,7 @@ struct MessageRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 9)
     }
 
     /// Sent and Drafts show who it's to, like Mail.

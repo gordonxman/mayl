@@ -12,6 +12,7 @@ xcrun swift tools/makeicon.swift   # redraw the app icon
 
 - **Keep the Xcode project current.** `Mayl.xcodeproj` is the only build definition: `build.sh` runs `xcodebuild` on it. The target uses a folder-synced group (`PBXFileSystemSynchronizedRootGroup`), so new files under `Mayl/` are included without editing the pbxproj. Build settings changes go in the project, never in `build.sh` overrides.
 - **macOS 27 and iOS 27 only** (the deployment targets): use the newest APIs freely, no `#available` checks for older systems.
+- **Contacts needs `Mayl.entitlements`** (`com.apple.security.personal-information.addressbook`): with the hardened runtime on, macOS silently denies Contacts without it.
 - **Stay multiplatform.** No Python, no `Process`, nothing Mac-only outside `#if os(macOS)`. Run `./build.sh ios` after changes that touch platform APIs.
 
 ## Versioning (same as Lumen)
