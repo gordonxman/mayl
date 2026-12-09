@@ -37,6 +37,20 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        // What Mayl is busy with, at the foot of the mailboxes as in Mail
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let activity = store.activity {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(activity + "…").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: store.activity)
         #if os(iOS)
         .toolbar {
             ToolbarItem { Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") } }
