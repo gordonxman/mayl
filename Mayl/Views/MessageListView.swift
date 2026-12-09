@@ -1,0 +1,248 @@
+import SwiftUI
+
+struct MessageListView: View {
+    @Environment(MailStore.self) private var store
+    @State private var confirmErase = false
+
+    var body: some View {
+        @Bindable var store = store
+        List(selection: $store.selection) {
+            ForEach(store.visibleMessages) { m in
+                MessageRow(message: m, role: store.currentRole)
+                    .tag(m.uid)
+                    .draggable(store.dragPayload(for: m.uid))
+                    .swipeActions(edge: .leading) {
+                        Button { store.toggleRead([m.uid]) } label: {
+                            Label(m.seen ? "Unread" : "Read", systemImage: m.seen ? "envelope.badge" : "envelope.open")
+                        }
+                        .tint(.blue)
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) { store.delete([m.uid]) } label: { Label("Delete", systemImage: "trash") }
+                        Button { store.toggleFlag([m.uid]) } label: { Label("Flag", systemImage: "flag") }
+                            .tint(.orange)
+                    }
+            }
+            if store.canLoadMore {
+                HStack {
+                    Spacer()
+                    Button("Load More Messages") { store.loadMore() }
+                        .buttonStyle(.borderless)
+                    Spacer()
+                }
+                .padding(.vertical, 6)
+            }
+        }
+        .listStyle(.plain)
+        .contextMenu(forSelectionType: Int.self) { uids in
+            MessageMenu(uids: Array(uids))
+        }
+        .overlay {
+            if store.visibleMessages.isEmpty && !store.loadingList {
+                if store.search.isEmpty {
+                    ContentUnavailableView("No Messages", systemImage: store.currentFolder?.icon ?? "tray")
+                } else {
+                    ContentUnavailableView.search(text: store.search)
+                }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if (store.currentRole == .junk || store.currentRole == .trash) && !store.messages.isEmpty {
+                EraseBar(role: store.currentRole) { confirmErase = true }
+            }
+        }
+        .navigationTitle(store.currentFolder?.displayName ?? "Mayl")
+        #if os(macOS)
+        .navigationSubtitle(subtitle)
+        #endif
+        .toolbar {
+            ToolbarItemGroup {
+                Button { store.refresh() } label: {
+                    if store.loadingList {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("Get Mail", systemImage: "envelope")
+                    }
+                }
+                .help("Get New Mail")
+                Button { store.compose() } label: { Label("New Message", systemImage: "square.and.pencil") }
+                    .help("New Message")
+            }
+        }
+        .refreshable { store.refresh() }
+        .confirmationDialog(eraseTitle, isPresented: $confirmErase) {
+            Button("Delete Permanently", role: .destructive) {
+                if let f = store.selectedFolder { store.eraseFolder(f) }
+            }
+        } message: {
+            Text("All \(store.total) messages are deleted from iCloud for good. You can't undo this.")
+        }
+    }
+
+    private var subtitle: String {
+        let unread = store.currentFolder?.unseen ?? 0
+        let n = store.total
+        return "\(n) message\(n == 1 ? "" : "s")" + (unread > 0 ? ", \(unread) unread" : "")
+    }
+
+    private var eraseTitle: String {
+        store.currentRole == .junk ? "Delete all spam permanently?" : "Erase all deleted messages?"
+    }
+}
+
+private struct EraseBar: View {
+    let role: FolderRole
+    let erase: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: role == .junk ? "xmark.bin.fill" : "trash.fill").foregroundStyle(.secondary)
+            Text(role == .junk ? "Spam is marked as read and kept here until you delete it." : "Deleted messages stay here until you erase them.")
+                .font(.callout).foregroundStyle(.secondary)
+            Spacer()
+            Button(role == .junk ? "Delete All…" : "Erase…", role: .destructive, action: erase)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(.bar)
+    }
+}
+
+struct MessageRow: View {
+    let message: MessageSummary
+    let role: FolderRole
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            VStack(spacing: 6) {
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 9, height: 9)
+                    .opacity(message.seen ? 0 : 1)
+                if message.answered {
+                    Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 8)).foregroundStyle(.secondary)
+                } else if message.forwarded {
+                    Image(systemName: "arrowshape.turn.up.right.fill").font(.system(size: 8)).foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 12)
+            .padding(.top, 4)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(who)
+                        .font(.body.weight(message.seen ? .medium : .bold))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if message.hasAttachments {
+                        Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(MessageRow.shortDate(message.date))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    Text(message.subject.isEmpty ? "(No Subject)" : message.subject)
+                        .font(.subheadline)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if message.flagged {
+                        Image(systemName: "flag.fill").font(.caption).foregroundStyle(.orange)
+                    }
+                }
+                Text(message.preview.isEmpty ? " " : message.preview)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                if let junk = message.junk, role != .junk {
+                    Label(junk, systemImage: "xmark.bin")
+                        .font(.caption)
+                        .foregroundStyle(.brown)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.vertical, 5)
+    }
+
+    /// Sent and Drafts show who it's to, like Mail.
+    private var who: String {
+        if role == .sent || role == .drafts { return message.to.isEmpty ? "No Recipients" : message.to }
+        return message.sender.isEmpty ? "(Unknown Sender)" : message.sender
+    }
+
+    static func shortDate(_ d: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
+        if cal.isDateInYesterday(d) { return "Yesterday" }
+        if let days = cal.dateComponents([.day], from: d, to: Date()).day, days < 7 {
+            return d.formatted(.dateTime.weekday(.wide))
+        }
+        return d.formatted(date: .numeric, time: .omitted)
+    }
+}
+
+/// Right-click menu for messages (also used by the message view's toolbar menus).
+struct MessageMenu: View {
+    @Environment(MailStore.self) private var store
+    let uids: [Int]
+
+    var body: some View {
+        if !uids.isEmpty {
+            let one = uids.count == 1 ? store.summary(uids[0]) : nil
+            if let one, store.detail?.uid == one.uid {
+                Button("Reply") { store.reply(all: false) }
+                Button("Reply All") { store.reply(all: true) }
+                Button("Forward") { store.forward() }
+                Divider()
+            }
+            let unread = uids.contains { store.summary($0)?.seen == false }
+            Button(unread ? "Mark as Read" : "Mark as Unread") { store.setRead(unread, uids) }
+            let unflagged = uids.contains { store.summary($0)?.flagged == false }
+            Button(unflagged ? "Flag" : "Unflag") { store.toggleFlag(uids) }
+            Divider()
+            MoveMenu(uids: uids)
+            Button("Archive") { store.archive(uids) }
+            if store.currentRole == .junk || uids.contains(where: { store.summary($0)?.junk != nil }) {
+                Button("Not Spam") { store.notJunk(uids) }
+            }
+            if store.currentRole != .junk {
+                Button("Move to Spam") { store.markJunk(uids) }
+            }
+            Divider()
+            if let one, !one.fromAddress.isEmpty {
+                let addr = one.fromAddress.lowercased()
+                let domain = addr.split(separator: "@").last.map(String.init) ?? ""
+                if store.isBlocked(addr) {
+                    Button("Unblock \(addr)") { store.unblockSender(of: uids) }
+                } else {
+                    Button("Block \(addr)") { store.blockSender(of: uids, wholeDomain: false) }
+                    Button("Block Everyone @\(domain)") { store.blockSender(of: uids, wholeDomain: true) }
+                }
+                if !store.isAllowed(addr) {
+                    Button("Always Allow \(addr)") { store.allowSender(of: uids) }
+                }
+            } else {
+                Button("Block Senders") { store.blockSender(of: uids, wholeDomain: false) }
+                Button("Always Allow Senders") { store.allowSender(of: uids) }
+            }
+            Divider()
+            Button("Delete", role: .destructive) { store.delete(uids) }
+        }
+    }
+}
+
+struct MoveMenu: View {
+    @Environment(MailStore.self) private var store
+    let uids: [Int]
+
+    var body: some View {
+        Menu("Move To") {
+            ForEach(store.folders.filter { $0.name != store.selectedFolder }) { f in
+                Button { store.move(uids, to: f.name) } label: { Label(f.displayName, systemImage: f.icon) }
+            }
+        }
+    }
+}

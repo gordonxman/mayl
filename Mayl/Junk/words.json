@@ -1,0 +1,433 @@
+{
+ "porn_terms": [
+  {
+   "weight": 4,
+   "terms": [
+    "porn",
+    "porno",
+    "pornhub",
+    "xxx",
+    "xvideos",
+    "xhamster",
+    "onlyfans",
+    "nsfw",
+    "hardcore",
+    "blowjob",
+    "cumshot",
+    "creampie",
+    "gangbang",
+    "milf",
+    "pussy",
+    "camgirl",
+    "sexcam",
+    "sex cam",
+    "sex chat",
+    "sexchat",
+    "sexting",
+    "nude pic",
+    "nude photo",
+    "nudes",
+    "dick pic",
+    "fuck buddy",
+    "fuckbuddy",
+    "fwb",
+    "horny",
+    "slut",
+    "deepthroat",
+    "erotic massage",
+    "adult dating",
+    "adult video",
+    "adult content",
+    "adult chat",
+    "live cam",
+    "webcam girl",
+    "sex video",
+    "sex tape",
+    "sex date",
+    "sex partner",
+    "booty call",
+    "f*ck",
+    "hookup tonight",
+    "want to fuck",
+    "wants to fuck",
+    "get laid"
+   ]
+  },
+  {
+   "weight": 2,
+   "terms": [
+    "nude",
+    "naked",
+    "erotic",
+    "orgasm",
+    "boobs",
+    "tits",
+    "cock",
+    "dick",
+    "fuck",
+    "fucking",
+    "hookup",
+    "hook up",
+    "threesome",
+    "fetish",
+    "lingerie",
+    "stripper",
+    "escort",
+    "sex",
+    "sexual",
+    "lonely wife",
+    "lonely wives",
+    "cheating wife",
+    "cheating wives",
+    "local singles",
+    "hot singles",
+    "meet women",
+    "girls near you",
+    "women near you",
+    "girls in your area",
+    "women in your area",
+    "viagra",
+    "cialis",
+    "penis",
+    "enlargement",
+    "18+ only",
+    "adults only"
+   ]
+  },
+  {
+   "weight": 1,
+   "terms": [
+    "sexy",
+    "naughty",
+    "hot girl",
+    "hottie",
+    "flirt",
+    "dating",
+    "singles",
+    "kinky",
+    "seductive",
+    "private photo",
+    "private video",
+    "18+",
+    "intimate",
+    "lonely",
+    "babe"
+   ]
+  }
+ ],
+ "adult_tlds": [
+  ".xxx",
+  ".adult",
+  ".porn",
+  ".sex",
+  ".sexy"
+ ],
+ "adult_domains": [
+  "pornhub",
+  "xvideos",
+  "xhamster",
+  "xnxx",
+  "onlyfans",
+  "chaturbate",
+  "stripchat",
+  "livejasmin",
+  "bongacams",
+  "cam4",
+  "myfreecams",
+  "adultfriendfinder",
+  "redtube",
+  "youporn",
+  "fansly",
+  "brazzers"
+ ],
+ "bait_phrases": [
+  "late night",
+  "memories",
+  "kind of cute",
+  "honestly cute",
+  "cute pic",
+  "my photo",
+  "my pic",
+  "new photo",
+  "new pic",
+  "private pic",
+  "private photo",
+  "photos as promised",
+  "as promised",
+  "check out my",
+  "see my photo",
+  "my profile",
+  "just for you",
+  "only for you",
+  "your eyes only",
+  "see more of me",
+  "took these",
+  "selfie",
+  "don't tell",
+  "dont tell",
+  "are you awake",
+  "u up",
+  "miss you",
+  "remember me",
+  "bored tonight",
+  "lonely tonight",
+  "thinking of you",
+  "hi honey",
+  "hey honey",
+  "hello honey",
+  "hi dear",
+  "hello dear",
+  "hi handsome",
+  "hey handsome",
+  "hello handsome",
+  "hi sweetie",
+  "my man",
+  "willing to do anything",
+  "do anything",
+  "tell me if you like",
+  "like the idea",
+  "km away",
+  "miles away",
+  "away from you",
+  "near you",
+  "online now",
+  "is online",
+  "wants to meet",
+  "wants to chat",
+  "sent you a message",
+  "new message from",
+  "waiting for you",
+  "your secret",
+  "spicy"
+ ],
+ "spam_tlds": [
+  ".bar",
+  ".click",
+  ".top",
+  ".xyz",
+  ".icu",
+  ".sbs",
+  ".cfd",
+  ".rest",
+  ".monster",
+  ".quest",
+  ".buzz",
+  ".lol",
+  ".cyou",
+  ".bond",
+  ".autos",
+  ".beauty",
+  ".hair",
+  ".skin",
+  ".makeup",
+  ".boats",
+  ".mom",
+  ".pics",
+  ".date",
+  ".dating",
+  ".win",
+  ".loan",
+  ".work",
+  ".gq",
+  ".cf",
+  ".tk",
+  ".ml",
+  ".ga",
+  ".fun",
+  ".site",
+  ".online"
+ ],
+ "freemail": [
+  "aol",
+  "gmail",
+  "gmx",
+  "googlemail",
+  "hotmail",
+  "icloud",
+  "live",
+  "mac",
+  "mail",
+  "me",
+  "msn",
+  "outlook",
+  "proton",
+  "protonmail",
+  "yahoo",
+  "yandex",
+  "ymail",
+  "zoho"
+ ],
+ "reply_services": [
+  "amazonses",
+  "desk",
+  "exacttarget",
+  "freshdesk",
+  "frontapp",
+  "gorgias",
+  "groove",
+  "helpscout",
+  "hubspot",
+  "intercom",
+  "kustomer",
+  "mailchimp",
+  "mcsv",
+  "salesforce",
+  "sendgrid",
+  "service-now",
+  "servicenow",
+  "zendesk"
+ ],
+ "brands": [
+  {
+   "name": "apple",
+   "orgs": [
+    "apple",
+    "icloud"
+   ]
+  },
+  {
+   "name": "icloud",
+   "orgs": [
+    "apple",
+    "icloud"
+   ]
+  },
+  {
+   "name": "paypal",
+   "orgs": [
+    "paypal"
+   ]
+  },
+  {
+   "name": "amazon",
+   "orgs": [
+    "amazon"
+   ]
+  },
+  {
+   "name": "microsoft",
+   "orgs": [
+    "microsoft",
+    "outlook",
+    "office",
+    "live"
+   ]
+  },
+  {
+   "name": "netflix",
+   "orgs": [
+    "netflix"
+   ]
+  },
+  {
+   "name": "google",
+   "orgs": [
+    "google",
+    "gmail",
+    "youtube"
+   ]
+  },
+  {
+   "name": "commbank",
+   "orgs": [
+    "commbank",
+    "cba"
+   ]
+  },
+  {
+   "name": "westpac",
+   "orgs": [
+    "westpac"
+   ]
+  },
+  {
+   "name": "anz",
+   "orgs": [
+    "anz"
+   ]
+  },
+  {
+   "name": "nab",
+   "orgs": [
+    "nab"
+   ]
+  },
+  {
+   "name": "auspost",
+   "orgs": [
+    "auspost"
+   ]
+  },
+  {
+   "name": "australia post",
+   "orgs": [
+    "auspost"
+   ]
+  },
+  {
+   "name": "mygov",
+   "orgs": [
+    "my",
+    "mygov",
+    "servicesaustralia"
+   ]
+  },
+  {
+   "name": "ato",
+   "orgs": [
+    "ato"
+   ]
+  },
+  {
+   "name": "dhl",
+   "orgs": [
+    "dhl"
+   ]
+  },
+  {
+   "name": "fedex",
+   "orgs": [
+    "fedex"
+   ]
+  },
+  {
+   "name": "ups",
+   "orgs": [
+    "ups"
+   ]
+  },
+  {
+   "name": "linkedin",
+   "orgs": [
+    "linkedin"
+   ]
+  },
+  {
+   "name": "facebook",
+   "orgs": [
+    "facebook",
+    "meta"
+   ]
+  },
+  {
+   "name": "instagram",
+   "orgs": [
+    "instagram",
+    "facebook",
+    "meta"
+   ]
+  },
+  {
+   "name": "telstra",
+   "orgs": [
+    "telstra"
+   ]
+  },
+  {
+   "name": "optus",
+   "orgs": [
+    "optus"
+   ]
+  }
+ ]
+}

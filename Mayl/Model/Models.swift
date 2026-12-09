@@ -1,0 +1,146 @@
+import Foundation
+
+enum FolderRole: String, Codable, CaseIterable {
+    case inbox, drafts, sent, junk, trash, archive, other
+
+    var order: Int { Self.allCases.firstIndex(of: self) ?? 99 }
+
+    static func of(name: String, flags: [String]) -> FolderRole {
+        let f = Set(flags.map { $0.lowercased() })
+        if name.uppercased() == "INBOX" { return .inbox }
+        if f.contains("\\sent") { return .sent }
+        if f.contains("\\trash") { return .trash }
+        if f.contains("\\junk") { return .junk }
+        if f.contains("\\drafts") { return .drafts }
+        if f.contains("\\archive") { return .archive }
+        switch name.lowercased() {
+        case "sent messages", "sent", "sent items", "sent mail": return .sent
+        case "deleted messages", "trash", "deleted items", "bin": return .trash
+        case "junk", "spam", "junk e-mail": return .junk
+        case "drafts": return .drafts
+        case "archive": return .archive
+        default: return .other
+        }
+    }
+}
+
+struct Folder: Identifiable, Hashable {
+    let name: String
+    let role: FolderRole
+    var unseen: Int
+    var total: Int
+    let delimiter: String?
+
+    var id: String { name }
+
+    /// Bin in Australian/British English, like Apple Mail.
+    private static let trashName: String = {
+        let region = Locale.current.region?.identifier ?? ""
+        return ["AU", "GB", "NZ", "IE"].contains(region) ? "Bin" : "Trash"
+    }()
+
+    var displayName: String {
+        switch role {
+        case .inbox: return "Inbox"
+        case .drafts: return "Drafts"
+        case .sent: return "Sent"
+        case .junk: return "Spam"
+        case .trash: return Self.trashName
+        case .archive: return "Archive"
+        case .other:
+            if let d = delimiter, !d.isEmpty, let last = name.components(separatedBy: d).last { return last }
+            return name
+        }
+    }
+
+    var depth: Int {
+        guard role == .other, let d = delimiter, !d.isEmpty else { return 0 }
+        return name.components(separatedBy: d).count - 1
+    }
+
+    var icon: String {
+        switch role {
+        case .inbox: return "tray"
+        case .drafts: return "doc"
+        case .sent: return "paperplane"
+        case .junk: return "xmark.bin"
+        case .trash: return "trash"
+        case .archive: return "archivebox"
+        case .other: return "folder"
+        }
+    }
+}
+
+struct MessageSummary: Identifiable, Hashable {
+    let uid: Int
+    var fromName: String
+    var fromAddress: String
+    var to: String
+    var subject: String
+    var date: Date
+    var seen: Bool
+    var flagged: Bool
+    var answered: Bool
+    var forwarded: Bool
+    var preview: String
+    var hasAttachments: Bool
+    var junk: String?           // why the junk filter caught it, or nil
+
+    var id: Int { uid }
+
+    var sender: String { fromName.isEmpty ? fromAddress : fromName }
+
+    mutating func apply(flags: [String]) {
+        let f = Set(flags.map { $0.lowercased() })
+        seen = f.contains("\\seen")
+        flagged = f.contains("\\flagged")
+        answered = f.contains("\\answered")
+        forwarded = f.contains("$forwarded")
+    }
+}
+
+struct MessageDetail: Identifiable {
+    let uid: Int
+    let folder: String
+    let fromName: String
+    let fromAddress: String
+    let from: String
+    let to: String
+    let cc: String
+    let replyTo: String
+    let date: Date
+    let subject: String
+    let messageID: String
+    let references: String
+    let body: ParsedBody
+    let junk: String?
+    let isDraft: Bool
+
+    var id: String { "\(folder)/\(uid)" }
+    var sender: String { fromName.isEmpty ? fromAddress : fromName }
+}
+
+/// A message being written. Codable so each one can have its own window on the Mac.
+struct ComposeDraft: Codable, Hashable, Identifiable {
+    enum Kind: String, Codable { case new, reply, replyAll, forward, draft }
+
+    var id = UUID()
+    var kind = Kind.new
+    var to = ""
+    var cc = ""
+    var bcc = ""
+    var subject = ""
+    var body = ""
+    var attachments: [DraftAttachment] = []
+    var inReplyTo: String?
+    var references: String?
+    var originalFolder: String?     // the message replied to / forwarded / the saved draft
+    var originalUID: Int?
+}
+
+struct DraftAttachment: Codable, Hashable, Identifiable {
+    var id = UUID()
+    var path: String                // a copy in the app's temporary folder
+    var name: String
+    var size: Int
+}

@@ -1,0 +1,661 @@
+// The app's state: the account, folders, the message list, the open message, and every
+// action the UI can take. Views read it from the environment.
+import Foundation
+import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
+
+@Observable @MainActor
+final class MailStore {
+    // Settings and sender lists
+    var settings = AppSettings.load() {
+        didSet { if settings != oldValue { settings.save(); if junkSettingsChanged(oldValue) { rulesChanged() } } }
+    }
+    var blocked = SenderList.read(Paths.blocked)
+    var allowed = SenderList.read(Paths.allowed)
+
+    // Account
+    var connected = false
+    var connecting = false
+    var showAccountSetup = false
+
+    // Mailboxes and messages
+    var folders: [Folder] = []
+    var selectedFolder: String? = "INBOX" {
+        didSet { if selectedFolder != oldValue { folderChanged() } }
+    }
+    var messages: [MessageSummary] = []
+    var total = 0
+    var loadingList = false
+    var search = ""
+    var selection: Set<Int> = [] {
+        didSet { if selection != oldValue { selectionChanged() } }
+    }
+
+    // The open message
+    var detail: MessageDetail?
+    var loadingDetail = false
+    var showRemoteContent = false
+
+    // Feedback
+    var status = ""
+    var errorMessage: String?
+
+    // Compose: a window per message on the Mac, a sheet on iPhone/iPad
+    var composeSheet: ComposeDraft?
+    @ObservationIgnored var openComposeWindow: ((ComposeDraft) -> Void)?
+
+    @ObservationIgnored private var service: MailService?
+    @ObservationIgnored private var listCache: [String: [MessageSummary]] = [:]
+    @ObservationIgnored private var limit = 100
+    @ObservationIgnored private var rulesVersion = 1
+    @ObservationIgnored private var contacts: Set<String> = []
+    @ObservationIgnored private var listTask: Task<Void, Never>?
+    @ObservationIgnored private var detailTask: Task<Void, Never>?
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var started = false
+
+    // MARK: - Derived
+
+    var currentFolder: Folder? { folders.first { $0.name == selectedFolder } }
+    var currentRole: FolderRole { currentFolder?.role ?? (selectedFolder == "INBOX" ? .inbox : .other) }
+    var myAddresses: Set<String> { Set([settings.email, settings.fromAddress].map { $0.lowercased() }) }
+
+    var visibleMessages: [MessageSummary] {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return messages }
+        return messages.filter {
+            $0.subject.localizedCaseInsensitiveContains(q) || $0.sender.localizedCaseInsensitiveContains(q)
+                || $0.fromAddress.localizedCaseInsensitiveContains(q) || $0.preview.localizedCaseInsensitiveContains(q)
+                || $0.to.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    var canLoadMore: Bool { messages.count < total && search.isEmpty }
+
+    var rules: JunkRules {
+        var r = JunkRules()
+        r.email = settings.email.lowercased()
+        r.threshold = settings.threshold
+        r.unusedRecipients = settings.unusedRecipients
+        r.blocked = blocked
+        #if os(macOS)
+        if settings.useAppleBlocklist { r.blocked += appleBlockedAddresses() }
+        #endif
+        r.allowed = allowed
+        r.contacts = settings.useContacts ? contacts : []
+        r.version = rulesVersion
+        return r
+    }
+
+    func summary(_ uid: Int) -> MessageSummary? { messages.first { $0.uid == uid } }
+
+    // MARK: - Account
+
+    func start() {
+        guard !started else { return }
+        started = true
+        guard !settings.email.isEmpty, let password = Keychain.load(account: settings.email) else {
+            showAccountSetup = true
+            return
+        }
+        connect(password: password)
+        timer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh(quiet: true) }
+        }
+        if settings.useContacts { loadContacts() }
+    }
+
+    private func connect(password: String) {
+        let old = service
+        Task { await old?.close() }
+        service = MailService(email: settings.email, password: password)
+        listCache = [:]
+        connected = true
+        refresh()
+    }
+
+    /// Tries the login; on success saves the password and connects. Returns an error message.
+    func signIn(email: String, password: String) async -> String? {
+        let email = email.trimmingCharacters(in: .whitespaces).lowercased()
+        let password = password.trimmingCharacters(in: .whitespaces)
+        guard email.contains("@"), !password.isEmpty else { return "Enter your iCloud address and an app-specific password." }
+        connecting = true
+        defer { connecting = false }
+        let test = MailService(email: email, password: password)
+        do {
+            _ = try await test.loadFolders()
+            await test.close()
+        } catch {
+            return error.localizedDescription
+        }
+        guard Keychain.save(password, account: email) else { return "Couldn't save the password to the Keychain." }
+        if email != settings.email { Keychain.delete(account: settings.email) }
+        settings.email = email
+        showAccountSetup = false
+        selectedFolder = "INBOX"
+        messages = []
+        connect(password: password)
+        if timer == nil { started = false; start() }
+        return nil
+    }
+
+    func signOut() {
+        Keychain.delete(account: settings.email)
+        let old = service
+        Task { await old?.close() }
+        service = nil
+        connected = false
+        folders = []
+        messages = []
+        detail = nil
+        listCache = [:]
+        showAccountSetup = true
+    }
+
+    private func loadContacts() {
+        Task {
+            contacts = await ContactsBook.addresses()
+            rulesChanged()
+        }
+    }
+
+    // MARK: - Loading
+
+    func refresh(quiet: Bool = false) {
+        guard let service else { return }
+        Task {
+            do {
+                folders = try await service.loadFolders()
+                if selectedFolder == nil || !folders.contains(where: { $0.name == selectedFolder }) {
+                    selectedFolder = folders.first?.name
+                }
+                updateBadge()
+            } catch {
+                if !quiet { report(error) }
+            }
+        }
+        loadList(quiet: quiet)
+    }
+
+    private func refreshFolderCounts() {
+        guard let service else { return }
+        Task {
+            if let f = try? await service.loadFolders() { folders = f; updateBadge() }
+        }
+    }
+
+    func loadList(quiet: Bool = false) {
+        guard let service, let folder = selectedFolder else { return }
+        listTask?.cancel()
+        loadingList = true
+        let rules = self.rules, limit = self.limit
+        listTask = Task {
+            defer { if selectedFolder == folder { loadingList = false } }
+            do {
+                let r = try await service.list(folder, limit: limit, rules: rules)
+                guard !Task.isCancelled, selectedFolder == folder else { return }
+                messages = r.messages
+                total = r.total
+                listCache[folder] = r.messages
+                selection = selection.filter { uid in r.messages.contains { $0.uid == uid } }
+                let time = Date().formatted(date: .omitted, time: .shortened)
+                status = r.movedToJunk > 0
+                    ? "Moved \(r.movedToJunk) spam message\(r.movedToJunk == 1 ? "" : "s") to Spam"
+                    : "Updated \(time)"
+                if r.movedToJunk > 0 { refreshFolderCounts() }
+            } catch {
+                if !Task.isCancelled && !quiet { report(error) }
+            }
+        }
+    }
+
+    func loadMore() {
+        limit += 100
+        loadList()
+    }
+
+    private func folderChanged() {
+        detail = nil
+        selection = []
+        limit = 100
+        messages = listCache[selectedFolder ?? ""] ?? []
+        total = messages.count
+        loadList()
+    }
+
+    private func selectionChanged() {
+        detailTask?.cancel()
+        showRemoteContent = false
+        guard selection.count == 1, let uid = selection.first, let folder = selectedFolder, let service else {
+            detail = nil
+            loadingDetail = false
+            return
+        }
+        if detail?.uid == uid && detail?.folder == folder { return }
+        loadingDetail = true
+        let rules = self.rules
+        let wasUnread = summary(uid)?.seen == false
+        detailTask = Task {
+            do {
+                let d = try await service.message(uid, in: folder, rules: rules, markRead: true)
+                guard !Task.isCancelled else { return }
+                detail = d
+                loadingDetail = false
+                if wasUnread { setLocal(uid) { $0.seen = true }; adjustUnread(folder, by: -1) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                loadingDetail = false
+                report(error)
+            }
+        }
+    }
+
+    private func setLocal(_ uid: Int, _ change: (inout MessageSummary) -> Void) {
+        if let i = messages.firstIndex(where: { $0.uid == uid }) { change(&messages[i]) }
+        if let f = selectedFolder { listCache[f] = messages }
+    }
+
+    private func adjustUnread(_ folder: String, by n: Int) {
+        if let i = folders.firstIndex(where: { $0.name == folder }) {
+            folders[i].unseen = max(0, folders[i].unseen + n)
+            updateBadge()
+        }
+    }
+
+    private func updateBadge() {
+        #if os(macOS)
+        let n = folders.first { $0.role == .inbox }?.unseen ?? 0
+        NSApp?.dockTile.badgeLabel = n > 0 ? "\(n)" : nil
+        #endif
+    }
+
+    func report(_ error: Error) {
+        errorMessage = error.localizedDescription
+    }
+
+    // MARK: - Actions on messages
+
+    /// The messages an action applies to: the clicked one, or the selection.
+    func targets(_ uids: Set<Int>? = nil) -> [Int] {
+        Array(uids ?? selection)
+    }
+
+    /// Takes messages out of the list straight away and selects the next one, like Mail.
+    private func removeLocally(_ uids: [Int]) {
+        let gone = Set(uids)
+        let firstIndex = messages.firstIndex { gone.contains($0.uid) }
+        let unread = messages.filter { gone.contains($0.uid) && !$0.seen }.count
+        messages.removeAll { gone.contains($0.uid) }
+        total = max(0, total - uids.count)
+        if let f = selectedFolder {
+            listCache[f] = messages
+            if unread > 0 { adjustUnread(f, by: -unread) }
+        }
+        if !selection.isDisjoint(with: gone) {
+            if let i = firstIndex, !messages.isEmpty {
+                selection = [messages[min(i, messages.count - 1)].uid]
+            } else {
+                selection = []
+            }
+        }
+    }
+
+    private func run(_ uids: [Int], _ op: @escaping (MailService, String) async throws -> Void, done: String? = nil) {
+        guard let service, let folder = selectedFolder, !uids.isEmpty else { return }
+        Task {
+            do {
+                try await op(service, folder)
+                if let done { status = done }
+                refreshFolderCounts()
+            } catch {
+                report(error)
+                loadList()
+            }
+        }
+    }
+
+    func setRead(_ read: Bool, _ uids: [Int]) {
+        for uid in uids {
+            if summary(uid)?.seen != read { setLocal(uid) { $0.seen = read }; adjustUnread(selectedFolder ?? "", by: read ? -1 : 1) }
+        }
+        run(uids) { try await $0.setFlag("\\Seen", read, uids: uids, in: $1) }
+    }
+
+    func toggleRead(_ uids: [Int]) {
+        let anyUnread = uids.contains { summary($0)?.seen == false }
+        setRead(anyUnread, uids)
+    }
+
+    func toggleFlag(_ uids: [Int]) {
+        let flag = uids.contains { summary($0)?.flagged == false }
+        for uid in uids { setLocal(uid) { $0.flagged = flag } }
+        run(uids) { try await $0.setFlag("\\Flagged", flag, uids: uids, in: $1) }
+    }
+
+    func move(_ uids: [Int], to dest: String) {
+        guard dest != selectedFolder else { return }
+        let name = folders.first { $0.name == dest }?.displayName ?? dest
+        removeLocally(uids)
+        run(uids, { try await $0.move(uids, from: $1, to: dest) },
+            done: "Moved \(uids.count) message\(uids.count == 1 ? "" : "s") to \(name)")
+    }
+
+    func archive(_ uids: [Int]) {
+        removeLocally(uids)
+        run(uids, { try await $0.archive(uids, from: $1) }, done: "Archived \(uids.count) message\(uids.count == 1 ? "" : "s")")
+    }
+
+    func delete(_ uids: [Int]) {
+        removeLocally(uids)
+        run(uids) { try await $0.delete(uids, in: $1) }
+    }
+
+    /// Moves to Junk and (if that setting is on) blocks the sender, so their mail goes
+    /// straight to Junk from now on.
+    func markJunk(_ uids: [Int]) {
+        guard let junk = folders.first(where: { $0.role == .junk })?.name else { return }
+        if settings.blockOnJunk {
+            let senders = uids.compactMap { summary($0)?.fromAddress.lowercased() }.filter { !$0.isEmpty }
+            addSenders(senders, to: .blocked)
+        }
+        let unread = uids.filter { summary($0)?.seen == false }
+        removeLocally(uids)
+        run(uids, { service, folder in
+            try await service.setFlag("\\Seen", true, uids: unread, in: folder)
+            try await service.move(uids, from: folder, to: junk)
+        }, done: "Moved \(uids.count) message\(uids.count == 1 ? "" : "s") to Spam")
+    }
+
+    /// Back to the Inbox, and always allow the sender so it isn't caught again.
+    func notJunk(_ uids: [Int]) {
+        let senders = uids.compactMap { summary($0)?.fromAddress.lowercased() }.filter { !$0.isEmpty }
+        addSenders(senders, to: .allowed)
+        if currentRole == .junk, let inbox = folders.first(where: { $0.role == .inbox })?.name {
+            for uid in uids { setLocal(uid) { $0.junk = nil } }
+            move(uids, to: inbox)
+        } else {
+            for uid in uids { setLocal(uid) { $0.junk = nil } }
+            if let d = detail, uids.contains(d.uid) { reloadDetail() }
+        }
+    }
+
+    func eraseFolder(_ name: String) {
+        guard let service else { return }
+        if name == selectedFolder { messages = []; total = 0; selection = []; listCache[name] = [] }
+        Task {
+            do {
+                let n = try await service.eraseAll(in: name)
+                status = "Deleted \(n) message\(n == 1 ? "" : "s") permanently"
+                refreshFolderCounts()
+            } catch { report(error) }
+        }
+    }
+
+    func createFolder(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard let service, !name.isEmpty else { return }
+        Task {
+            do { try await service.createFolder(name); refresh(quiet: true) } catch { report(error) }
+        }
+    }
+
+    func deleteFolder(_ name: String) {
+        guard let service else { return }
+        Task {
+            do {
+                try await service.deleteFolder(name)
+                if selectedFolder == name { selectedFolder = "INBOX" }
+                refresh(quiet: true)
+            } catch { report(error) }
+        }
+    }
+
+    /// Drag and drop: "uid,uid,..." dropped on a mailbox.
+    func dropped(_ items: [String], on folder: String) -> Bool {
+        let uids = items.flatMap { $0.split(separator: ",").compactMap { Int($0) } }
+        guard !uids.isEmpty, folder != selectedFolder else { return false }
+        if folders.first(where: { $0.name == folder })?.role == .junk { markJunk(uids) } else { move(uids, to: folder) }
+        return true
+    }
+
+    func dragPayload(for uid: Int) -> String {
+        let uids = selection.contains(uid) ? Array(selection) : [uid]
+        return uids.map(String.init).joined(separator: ",")
+    }
+
+    private func reloadDetail() {
+        let sel = selection
+        detail = nil
+        selection = []
+        selection = sel
+    }
+
+    // MARK: - Senders (junk rules)
+
+    enum ListKind { case blocked, allowed }
+
+    func addSenders(_ entries: [String], to kind: ListKind) {
+        let clean = entries.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+        guard !clean.isEmpty else { return }
+        switch kind {
+        case .blocked:
+            blocked += clean.filter { !blocked.contains($0) }
+            allowed.removeAll { clean.contains($0) }
+        case .allowed:
+            allowed += clean.filter { !allowed.contains($0) }
+            blocked.removeAll { clean.contains($0) }
+        }
+        saveLists()
+    }
+
+    func removeSender(_ entry: String, from kind: ListKind) {
+        switch kind {
+        case .blocked: blocked.removeAll { $0 == entry }
+        case .allowed: allowed.removeAll { $0 == entry }
+        }
+        saveLists()
+    }
+
+    func isBlocked(_ address: String) -> Bool {
+        PatternSet(rules.blocked).match(address) != nil
+    }
+
+    func isAllowed(_ address: String) -> Bool {
+        PatternSet(allowed).match(address) != nil
+    }
+
+    func blockSender(of uids: [Int], wholeDomain: Bool) {
+        let entries = uids.compactMap { summary($0)?.fromAddress.lowercased() }.filter { $0.contains("@") }
+            .map { wholeDomain ? "@" + ($0.split(separator: "@").last.map(String.init) ?? "") : $0 }
+        addSenders(entries, to: .blocked)
+        status = "Blocked \(Set(entries).joined(separator: ", "))"
+    }
+
+    func unblockSender(of uids: [Int]) {
+        for a in uids.compactMap({ summary($0)?.fromAddress.lowercased() }) {
+            let domain = "@" + (a.split(separator: "@").last.map(String.init) ?? "")
+            blocked.removeAll { $0 == a || $0 == domain }
+        }
+        saveLists()
+    }
+
+    func allowSender(of uids: [Int]) {
+        let entries = uids.compactMap { summary($0)?.fromAddress.lowercased() }.filter { $0.contains("@") }
+        addSenders(entries, to: .allowed)
+        for uid in uids { setLocal(uid) { $0.junk = nil } }
+        status = "Mayl will never treat mail from \(Set(entries).joined(separator: ", ")) as spam"
+    }
+
+    private func saveLists() {
+        SenderList.write(Paths.blocked, blocked)
+        SenderList.write(Paths.allowed, allowed)
+        rulesChanged()
+    }
+
+    private func junkSettingsChanged(_ old: AppSettings) -> Bool {
+        old.threshold != settings.threshold || old.unusedRecipients != settings.unusedRecipients
+            || old.useAppleBlocklist != settings.useAppleBlocklist || old.useContacts != settings.useContacts
+            || old.email != settings.email
+    }
+
+    /// The junk rules changed: work out the verdicts again (the list re-checks each message).
+    func rulesChanged() {
+        rulesVersion += 1
+        if settings.useContacts && contacts.isEmpty && started { loadContacts(); return }
+        if connected { loadList(quiet: true) }
+    }
+
+    // MARK: - Writing
+
+    func compose(_ draft: ComposeDraft = ComposeDraft()) {
+        #if os(macOS)
+        if let open = openComposeWindow { open(draft); return }
+        #endif
+        composeSheet = draft
+    }
+
+    func compose(to address: String) {
+        var d = ComposeDraft()
+        d.to = address
+        compose(d)
+    }
+
+    private static let replyDate: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        return f
+    }()
+
+    func reply(all: Bool) {
+        guard let d = detail else { return }
+        var draft = ComposeDraft()
+        draft.kind = all ? .replyAll : .reply
+        let me = myAddresses
+        let replyTo = MailAddress.parse(d.replyTo.isEmpty ? d.from : d.replyTo)
+        var to = replyTo.filter { !me.contains($0.addr.lowercased()) }
+        var cc: [(name: String, addr: String)] = []
+        if all {
+            let seen = Set(to.map { $0.addr.lowercased() })
+            to += MailAddress.parse(d.to).filter { !me.contains($0.addr.lowercased()) && !seen.contains($0.addr.lowercased()) }
+            let inTo = Set(to.map { $0.addr.lowercased() })
+            cc = MailAddress.parse(d.cc).filter { !me.contains($0.addr.lowercased()) && !inTo.contains($0.addr.lowercased()) }
+        }
+        if to.isEmpty { to = replyTo }   // replying to your own message
+        draft.to = to.map { OutgoingMessage.address($0.name, $0.addr) }.joined(separator: ", ")
+        draft.cc = cc.map { OutgoingMessage.address($0.name, $0.addr) }.joined(separator: ", ")
+        draft.subject = Self.prefixed("Re:", d.subject)
+        draft.inReplyTo = d.messageID
+        draft.references = [d.references, d.messageID].filter { !$0.isEmpty }.joined(separator: " ")
+        draft.originalFolder = d.folder
+        draft.originalUID = d.uid
+        let quoted = d.body.plain.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.hasPrefix(">") ? ">" + $0 : "> " + $0 }.joined(separator: "\n")
+        draft.body = "\n\nOn \(Self.replyDate.string(from: d.date)), \(d.from) wrote:\n\n\(quoted)\n"
+        compose(draft)
+    }
+
+    func forward() {
+        guard let d = detail else { return }
+        var draft = ComposeDraft()
+        draft.kind = .forward
+        draft.subject = Self.prefixed("Fwd:", d.subject)
+        draft.originalFolder = d.folder
+        draft.originalUID = d.uid
+        var header = "From: \(d.from)\nSubject: \(d.subject)\nDate: \(Self.replyDate.string(from: d.date))\nTo: \(d.to)\n"
+        if !d.cc.isEmpty { header += "Cc: \(d.cc)\n" }
+        draft.body = "\n\nBegin forwarded message:\n\n\(header)\n\(d.body.plain)\n"
+        draft.attachments = d.body.attachments.compactMap { Self.saveTemp($0) }
+        compose(draft)
+    }
+
+    func editDraft() {
+        guard let d = detail else { return }
+        var draft = ComposeDraft()
+        draft.kind = .draft
+        draft.to = d.to
+        draft.cc = d.cc
+        draft.subject = d.subject
+        draft.body = d.body.plain
+        draft.originalFolder = d.folder
+        draft.originalUID = d.uid
+        draft.attachments = d.body.attachments.compactMap { Self.saveTemp($0) }
+        compose(draft)
+    }
+
+    private static func prefixed(_ prefix: String, _ subject: String) -> String {
+        subject.lowercased().hasPrefix(prefix.lowercased()) ? subject : "\(prefix) \(subject)"
+    }
+
+    static func saveTemp(_ a: Attachment) -> DraftAttachment? {
+        let url = Paths.tempFile(named: a.name)
+        guard (try? a.data.write(to: url)) != nil else { return nil }
+        return DraftAttachment(path: url.path, name: a.name, size: a.size)
+    }
+
+    private func outgoing(_ draft: ComposeDraft) throws -> OutgoingMessage {
+        var out = OutgoingMessage(fromName: settings.fullName, fromAddress: settings.fromAddress,
+                                  to: draft.to, cc: draft.cc, bcc: draft.bcc,
+                                  subject: draft.subject, body: draft.body)
+        out.inReplyTo = draft.inReplyTo
+        out.references = draft.references
+        out.attachments = try draft.attachments.map { a in
+            (a.name, try Data(contentsOf: URL(fileURLWithPath: a.path)))
+        }
+        return out
+    }
+
+    /// Sends the draft. Throws if iCloud didn't take it, so the compose window stays open.
+    func send(_ draft: ComposeDraft) async throws {
+        guard let service else { throw MailError.other("Mayl isn't signed in to iCloud.") }
+        let out = try outgoing(draft)
+        guard !out.recipients.isEmpty else { throw MailError.other("Add at least one recipient.") }
+        let bad = (MailAddress.parse(draft.to) + MailAddress.parse(draft.cc) + MailAddress.parse(draft.bcc))
+            .filter { !$0.addr.contains("@") }
+        if let b = bad.first { throw MailError.other("“\(b.addr)” isn't an email address.") }
+        try await service.send(out)
+        status = "Message sent"
+        if let folder = draft.originalFolder, let uid = draft.originalUID, folder == selectedFolder {
+            switch draft.kind {
+            case .reply, .replyAll: setLocal(uid) { $0.answered = true }
+            case .forward: setLocal(uid) { $0.forwarded = true }
+            case .draft: removeLocally([uid])
+            case .new: break
+            }
+        }
+        Task {
+            await service.afterSending(out, draft: draft)
+            if currentRole == .sent { loadList(quiet: true) }
+        }
+    }
+
+    /// Saves to Drafts. Returns the draft updated to point at the saved copy.
+    func saveDraft(_ draft: ComposeDraft) async throws -> ComposeDraft {
+        guard let service else { throw MailError.other("Mayl isn't signed in to iCloud.") }
+        let out = try outgoing(draft)
+        var old: (folder: String, uid: Int)?
+        if draft.kind == .draft, let f = draft.originalFolder, let u = draft.originalUID { old = (f, u) }
+        let folder = try await service.saveDraft(out, replacing: old)
+        var d = draft
+        if let uid = await service.findDraft(messageID: out.messageID, in: folder) {
+            // From now on this window edits the saved draft (replies already have their flags set on send)
+            d.kind = .draft
+            d.originalFolder = folder
+            d.originalUID = uid
+        }
+        status = "Draft saved"
+        if currentRole == .drafts { loadList(quiet: true) }
+        refreshFolderCounts()
+        return d
+    }
+
+    // MARK: - Attachments
+
+    /// Writes an attachment to a temporary file, to open or share it.
+    func file(for a: Attachment) -> URL? {
+        let url = Paths.tempFile(named: a.name)
+        return (try? a.data.write(to: url)) != nil ? url : nil
+    }
+}
