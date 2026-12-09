@@ -273,6 +273,7 @@ final class MailStore {
                 if let inbox = folders.first(where: { $0.role == .inbox })?.name, inbox != selectedFolder {
                     // The Inbox is checked even when another mailbox is open, so spam is moved at once
                     let r = try await service.list(inbox, limit: 100, rules: rules)
+                    blockSpamSenders(r.junkSenders)
                     listCache[inbox] = r.messages
                     if let i = folders.firstIndex(where: { $0.name == inbox }) { folders[i].total = r.total }
                     updateBadge()
@@ -324,6 +325,7 @@ final class MailStore {
             defer { if selectedFolder == folder { loadingList = false } }
             do {
                 let r = try await service.list(folder, limit: limit, rules: rules)
+                blockSpamSenders(r.junkSenders)
                 guard !Task.isCancelled, selectedFolder == folder else { return }
                 messages = r.messages
                 total = r.total
@@ -600,6 +602,17 @@ final class MailStore {
     // MARK: - Senders (junk rules)
 
     enum ListKind { case blocked, allowed }
+
+    /// Spam Mayl's filter moved to Spam blocks its sender too (with the same setting as
+    /// moving it yourself). Never you, your contacts or senders you've allowed.
+    private func blockSpamSenders(_ senders: [String]) {
+        guard settings.blockOnJunk else { return }
+        let me = Set([settings.email, settings.sendAs].map { $0.lowercased() })
+        let new = Set(senders).filter {
+            $0.contains("@") && !me.contains($0) && !contacts.contains($0) && !isAllowed($0) && !isBlocked($0)
+        }
+        if !new.isEmpty { addSenders(new.sorted(), to: .blocked) }
+    }
 
     func addSenders(_ entries: [String], to kind: ListKind) {
         let clean = entries.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }

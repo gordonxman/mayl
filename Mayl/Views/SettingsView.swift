@@ -55,7 +55,7 @@ private struct JunkSettings: View {
         @Bindable var store = store
         Form {
             Section {
-                Toggle("Block the sender when I move a message to Spam", isOn: $store.settings.blockOnJunk)
+                Toggle("Block the sender of every message moved to Spam", isOn: $store.settings.blockOnJunk)
                 #if os(macOS)
                 Toggle("Treat senders blocked in Apple Mail as blocked", isOn: $store.settings.useAppleBlocklist)
                 #endif

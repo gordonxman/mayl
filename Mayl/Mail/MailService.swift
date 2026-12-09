@@ -9,6 +9,8 @@ struct ListResult {
     var messages: [MessageSummary]
     var total: Int
     var movedToJunk: Int
+    /// Who sent the messages just moved to Spam.
+    var junkSenders: [String] = []
 }
 
 actor MailService {
@@ -144,11 +146,13 @@ actor MailService {
         }
 
         var moved = 0
+        var senders: [String] = []
         if checkJunk, let junkFolder = folderName(for: .junk) {
             let junk = window.filter { cache.items[$0]?.summary.junk != nil }
             if !junk.isEmpty {
                 try await lists.store(junk, in: folder, flags: "\\Seen", add: true)
                 try await lists.move(junk, from: folder, to: junkFolder)
+                senders = junk.compactMap { cache.items[$0]?.summary.fromAddress.lowercased() }
                 for uid in junk { cache.items[uid] = nil }
                 disk.remove(junk, folder: folder, validity: validity)
                 caches[junkFolder] = nil
@@ -161,7 +165,7 @@ actor MailService {
         disk.saveList(folder, MailCache.ListFile(validity: validity, total: total,
                                                  entries: shown.map { .init(summary: $0.summary, rulesKey: $0.rulesKey) }))
         disk.prune(folder, validity: validity, keep: present)
-        return ListResult(messages: shown.map(\.summary), total: total, movedToJunk: moved)
+        return ListResult(messages: shown.map(\.summary), total: total, movedToJunk: moved, junkSenders: senders)
     }
 
     /// The list saved last time, as a starting point (flags are refreshed from iCloud).
