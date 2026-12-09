@@ -336,7 +336,7 @@ final class MailStore {
     /// What we had last time, shown at once while iCloud is checked.
     private func showCached() {
         let cached = disk.loadFolders()
-        if !cached.isEmpty { folders = cached; updateBadge() }
+        if !cached.isEmpty { setFolders(cached) }
         if selectedFolder == nil { selectedFolder = "INBOX" }
         if let saved = disk.loadList(selectedFolder ?? "INBOX") {
             messages = saved.entries.map(\.summary)
@@ -445,7 +445,7 @@ final class MailStore {
         Task {
             do {
                 // First run: the mailbox list is needed before anything can be listed
-                if folders.isEmpty { folders = try await service.loadFolders() }
+                if folders.isEmpty { setFolders(try await service.loadFolders()) }
                 if !searchingAll, selectedFolder == nil || !folders.contains(where: { $0.name == selectedFolder }) {
                     selectedFolder = folders.first?.name
                 }
@@ -460,8 +460,7 @@ final class MailStore {
                     updateBadge()
                 }
                 await listTask?.value
-                folders = try await service.loadFolders()
-                updateBadge()
+                setFolders(try await service.loadFolders())
                 markSpamRead()
                 downloadInbox()
             } catch {
@@ -493,7 +492,7 @@ final class MailStore {
     private func refreshFolderCounts() {
         guard let service else { return }
         Task {
-            if let f = try? await service.loadFolders() { folders = f; updateBadge() }
+            if let f = try? await service.loadFolders() { setFolders(f) }
         }
     }
 
@@ -613,6 +612,18 @@ final class MailStore {
             folders[i].unseen = max(0, folders[i].unseen + n)
             updateBadge()
         }
+    }
+
+    /// Takes a fresh mailbox list, with unread counts from loaded lists, and changes the
+    /// sidebar only if something differs, so it doesn't redraw (and flash) for nothing.
+    private func setFolders(_ new: [Folder]) {
+        var f = new
+        for i in f.indices {
+            guard let list = listCache[f[i].name], list.count >= f[i].total else { continue }
+            f[i].unseen = list.filter { !$0.seen }.count
+        }
+        if f != folders { folders = f }
+        updateBadge()
     }
 
     /// Unread counts match the list you see: when a mailbox's whole list is loaded, its

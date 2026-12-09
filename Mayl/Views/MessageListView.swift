@@ -62,19 +62,20 @@ struct MessageListView: View {
         .navigationSubtitle(subtitle)
         #endif
         .toolbar {
-            // What Mayl is busy with, beside the buttons (not inside one)
-            if let activity = store.activity {
-                ToolbarItem {
-                    HStack(spacing: 6) {
-                        Text(activity).font(.caption).foregroundStyle(.secondary).fixedSize()
+            // What Mayl is busy with, beside the buttons (not inside one). Always there at a
+            // fixed width, so the toolbar doesn't change size when it comes and goes.
+            ToolbarItem {
+                HStack(spacing: 6) {
+                    Spacer(minLength: 0)
+                    if let activity = store.activity {
+                        Text(activity).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         ProgressView().controlSize(.small)
                     }
-                    .padding(.horizontal, 6)
                 }
-                .sharedBackgroundVisibility(.hidden)
-                // Keeps it out of the buttons' glass bubble
-                ToolbarSpacer(.fixed)
+                .frame(width: 120, alignment: .trailing)
             }
+            .sharedBackgroundVisibility(.hidden)
+            ToolbarSpacer(.fixed)
             ToolbarItemGroup {
                 Button { store.refresh() } label: { Label("Get Mail", systemImage: "envelope") }
                 .help("Get New Mail")
