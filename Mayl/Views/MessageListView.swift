@@ -106,7 +106,7 @@ private struct EraseBar: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: role == .junk ? "xmark.bin.fill" : "trash.fill").foregroundStyle(.secondary)
-            Text(role == .junk ? "Spam is marked as read and kept here until you delete it." : "Deleted messages stay here until you erase them.")
+            Text(role == .junk ? "Spam is marked as read; all spam senders are automatically blocked." : "Deleted messages stay here until you erase them.")
                 .font(.callout).foregroundStyle(.secondary)
             Spacer()
             Button(role == .junk ? "Delete All…" : "Erase…", role: .destructive, action: erase)
