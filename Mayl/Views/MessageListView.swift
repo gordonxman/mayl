@@ -40,6 +40,11 @@ struct MessageListView: View {
             }
         }
         .listStyle(.plain)
+        // The list's own idea of a row's height: without it, a message arriving at the top
+        // can be given a one-line row, whatever height the row asks for
+        .environment(\.defaultMinListRowHeight, MessageRow.height(store.settings.fontSize))
+        // New mail drops in without the insert animation, which is when the height went wrong
+        .transaction { $0.animation = nil }
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { listTop = $0; lineUpHeader() }
         .onChange(of: rowTops) { _, _ in lineUpHeader() }
         .contextMenu(forSelectionType: Int.self) { uids in
