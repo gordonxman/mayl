@@ -47,8 +47,14 @@ struct MessageListView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if (store.currentRole == .junk || store.currentRole == .trash) && !store.messages.isEmpty {
-                EraseBar(role: store.currentRole) { confirmErase = true }
+            VStack(spacing: 0) {
+                #if os(macOS)
+                Divider()   // the line under the mailbox title, as in Mail
+                #endif
+                if (store.currentRole == .junk || store.currentRole == .trash) && !store.messages.isEmpty {
+                    EraseBar(role: store.currentRole) { confirmErase = true }
+                    Divider()
+                }
             }
         }
         .navigationTitle(store.currentFolder?.displayName ?? "Mayl")
