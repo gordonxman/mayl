@@ -15,7 +15,7 @@ func render(_ px: Int, circle: Bool) -> Data {
 
     // Background: a blue square to the edges (macOS and iOS round it off; without it macOS
     // puts the icon on a grey tile), with a black circle filling 88% of it.
-    NSColor(srgbRed: 0, green: 0.48, blue: 1, alpha: 1).setFill()
+    NSColor(srgbRed: 0x3C / 255.0, green: 0xAA / 255.0, blue: 0xFC / 255.0, alpha: 1).setFill()
     NSRect(x: 0, y: 0, width: s, height: s).fill()
     let d = s * 0.88
     NSColor.black.setFill()
