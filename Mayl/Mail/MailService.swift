@@ -481,6 +481,18 @@ actor MailService {
         }
     }
 
+    /// Erases messages in the Bin that are `days` old or more (by when they arrived).
+    /// Returns how many.
+    func emptyBin(after days: Int) async throws -> Int {
+        guard days > 0, let bin = folderName(for: .trash) else { return 0 }
+        let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
+        let old = try await actions.before(cutoff, in: bin)
+        guard !old.isEmpty else { return 0 }
+        try await actions.expunge(old, in: bin)
+        forget(old, in: bin)
+        return old.count
+    }
+
     /// Deletes everything in the folder for good (Erase Junk / Erase Deleted Messages).
     func eraseAll(in folder: String) async throws -> Int {
         let (_, uids) = try await actions.uids(in: folder)

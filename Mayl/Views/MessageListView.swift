@@ -66,7 +66,7 @@ struct MessageListView: View {
                 #if os(macOS)
                 Divider()   // the line under the mailbox title, as in Mail
                 #endif
-                if (store.currentRole == .junk || store.currentRole == .trash) && !store.messages.isEmpty {
+                if store.currentRole == .junk && !store.messages.isEmpty {
                     EraseBar(role: store.currentRole) { confirmErase = true }
                     Divider()
                 }

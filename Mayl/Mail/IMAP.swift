@@ -560,6 +560,19 @@ actor IMAPSession {
         }
     }
 
+    /// UIDs of messages that arrived before the given day.
+    func before(_ date: Date, in folder: String) async throws -> [Int] {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "d-MMM-yyyy"
+        let day = f.string(from: date)
+        return try await locked {
+            try await select(folder)
+            let rs = try await command("UID SEARCH BEFORE \(day)")
+            return rs.filter { $0.keyword == "SEARCH" }.flatMap { $0.values.dropFirst().compactMap(\.int) }
+        }
+    }
+
     /// UIDs of the unread messages in the folder.
     func unseen(in folder: String) async throws -> [Int] {
         try await locked {

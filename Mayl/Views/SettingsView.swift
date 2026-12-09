@@ -37,6 +37,18 @@ private struct AccountSettings: View {
                     }
                 }
             }
+            Section {
+                Picker("Erase deleted messages", selection: $store.settings.emptyBinDays) {
+                    Text("Never").tag(0)
+                    Text("After 30 days").tag(30)
+                    Text("After 60 days").tag(60)
+                    Text("After 90 days").tag(90)
+                }
+            } header: {
+                Text("Bin")
+            } footer: {
+                Text("Messages in the Bin that are older than this are erased for good.")
+            }
             Section("Sending") {
                 TextField("Your name", text: $store.settings.fullName, prompt: Text("Shown to people you write to"))
                 TextField("Send from", text: $store.settings.sendAs, prompt: Text(store.settings.email))

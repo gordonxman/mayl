@@ -10,7 +10,12 @@ import AppKit
 final class MailStore {
     // Settings and sender lists
     var settings = AppSettings.load() {
-        didSet { if settings != oldValue { settings.save(); if junkSettingsChanged(oldValue) { rulesChanged() } } }
+        didSet {
+            guard settings != oldValue else { return }
+            settings.save()
+            if junkSettingsChanged(oldValue) { rulesChanged() }
+            if settings.emptyBinDays != oldValue.emptyBinDays { emptyBin(force: true) }
+        }
     }
     var blocked = SenderList.read(Paths.blocked)
     var allowed = SenderList.read(Paths.allowed)
@@ -507,12 +512,26 @@ final class MailStore {
                 await listTask?.value
                 setFolders(try await service.loadFolders())
                 markSpamRead()
+                emptyBin()
                 downloadInbox()
             } catch {
                 if !quiet { report(error) }
             }
         }
     }
+
+    /// Erases messages that have been in the Bin longer than the setting allows (checked
+    /// at most once an hour, and whenever the setting changes).
+    func emptyBin(force: Bool = false) {
+        let days = settings.emptyBinDays
+        guard let service, days > 0 else { return }
+        if !force, let last = lastBinCheck, Date().timeIntervalSince(last) < 3600 { return }
+        lastBinCheck = Date()
+        Task {
+            if (try? await service.emptyBin(after: days)) ?? 0 > 0 { refreshFolderCounts() }
+        }
+    }
+    @ObservationIgnored private var lastBinCheck: Date?
 
     /// Spam is always read: anything unread in it (iCloud's own filter puts mail there too)
     /// is marked read whenever Mayl checks for mail.
