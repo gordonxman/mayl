@@ -71,6 +71,7 @@ struct MessageListView: View {
                     }
                     .padding(.horizontal, 6)
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
             ToolbarItemGroup {
                 Button { store.refresh() } label: { Label("Get Mail", systemImage: "envelope") }

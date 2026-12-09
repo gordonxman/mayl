@@ -130,7 +130,8 @@ private struct MessageContent: View {
 
     private func addressLine(_ label: String, _ value: String) -> some View {
         let names = MailAddress.parse(value).map { $0.name.isEmpty ? $0.addr : $0.name }
-        return (Text(label + " ").foregroundStyle(.secondary) + Text(names.joined(separator: ", ")))
+        let tag = Text(label + " ").foregroundStyle(.secondary)
+        return Text("\(tag)\(names.joined(separator: ", "))")
             .font(.subheadline)
             .lineLimit(2)
             .textSelection(.enabled)
