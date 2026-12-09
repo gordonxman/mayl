@@ -382,6 +382,22 @@ final class MailStore {
         connected = true
         refresh()
         watchInbox()
+        countSentRecipients()
+    }
+
+    /// Once per account: counts who you've written to in your latest sent mail, so address
+    /// suggestions start in the right order. Sending keeps the counts up to date after that.
+    private func countSentRecipients() {
+        let key = "recipientCountsFrom"
+        guard let service, UserDefaults.standard.string(forKey: key) != settings.email else { return }
+        let account = settings.email
+        Task {
+            // After the first check for mail, so this doesn't hold it up
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard let counts = try? await service.sentRecipientCounts(), !counts.isEmpty else { return }
+            for (a, n) in counts { recipientCounts[a] = max(recipientCounts[a] ?? 0, n) }
+            UserDefaults.standard.set(account, forKey: key)
+        }
     }
 
     /// Push-style new mail: a connection waits in IMAP IDLE on the Inbox, and iCloud

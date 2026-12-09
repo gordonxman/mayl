@@ -249,6 +249,27 @@ actor MailService {
     // MARK: Downloading
 
     /// Downloads every Inbox message we don't have whole yet (newest first, skipping very
+    /// Who you write to most: reads the headers of your latest `limit` sent messages and
+    /// counts each To, Cc and Bcc address.
+    func sentRecipientCounts(limit: Int = 500) async throws -> [String: Int] {
+        guard let sent = folderName(for: .sent) else { return [:] }
+        let (_, uids) = try await downloads.uids(in: sent)
+        let recent = Array(uids.suffix(limit))
+        var counts: [String: Int] = [:]
+        for batch in stride(from: 0, to: recent.count, by: 100).map({ Array(recent[$0..<min($0 + 100, recent.count)]) }) {
+            // The start of each message is enough for its headers
+            for m in try await downloads.fetchPartial(batch, in: sent, bytes: 6000) {
+                guard let raw = m.body else { continue }
+                let mail = Mail(raw: raw)
+                let addrs = ["To", "Cc", "Bcc"].flatMap { MailAddress.parse(mail.header($0)) }
+                for a in Set(addrs.map { $0.addr.lowercased() }) where a.contains("@") {
+                    counts[a, default: 0] += 1
+                }
+            }
+        }
+        return counts
+    }
+
     /// large ones), so they open instantly and are there after a restart. Returns how many
     /// were downloaded; does nothing if already running.
     func downloadInbox() async throws -> Int {
