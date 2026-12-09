@@ -45,6 +45,7 @@ final class MailStore {
     // Feedback
     var status = ""
     var errorMessage: String?
+    var showNewMailbox = false
 
     // Compose: a window per message on the Mac, a sheet on iPhone/iPad
     var composeSheet: ComposeDraft?
@@ -53,7 +54,6 @@ final class MailStore {
     @ObservationIgnored private var service: MailService?
     @ObservationIgnored private var listCache: [String: [MessageSummary]] = [:]
     @ObservationIgnored private var limit = 100
-    @ObservationIgnored private var rulesVersion = 1
     @ObservationIgnored private var contacts: Set<String> = []
     @ObservationIgnored private var listTask: Task<Void, Never>?
     @ObservationIgnored private var detailTask: Task<Void, Never>?
@@ -89,7 +89,6 @@ final class MailStore {
         #endif
         r.allowed = allowed
         r.contacts = settings.useContacts ? contacts : []
-        r.version = rulesVersion
         return r
     }
 
@@ -99,16 +98,35 @@ final class MailStore {
 
     func start() {
         guard !started else { return }
-        started = true
         guard !settings.email.isEmpty, let password = Keychain.load(account: settings.email) else {
             showAccountSetup = true
             return
         }
-        connect(password: password)
-        timer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh(quiet: true) }
+        started = true
+        showCached()
+        if timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.refresh(quiet: true) }
+            }
         }
-        if settings.useContacts { loadContacts() }
+        Task {
+            // Contacts first, so mail from people you know is never moved to Spam meanwhile
+            if settings.useContacts { contacts = await ContactsBook.addresses() }
+            connect(password: password)
+        }
+    }
+
+    private var disk: MailCache { MailCache(account: settings.email) }
+
+    /// What we had last time, shown at once while iCloud is checked.
+    private func showCached() {
+        let cached = disk.loadFolders()
+        if !cached.isEmpty { folders = cached; updateBadge() }
+        if selectedFolder == nil { selectedFolder = "INBOX" }
+        if let saved = disk.loadList(selectedFolder ?? "INBOX") {
+            messages = saved.entries.map(\.summary)
+            total = saved.total
+        }
     }
 
     private func connect(password: String) {
@@ -135,18 +153,24 @@ final class MailStore {
             return error.localizedDescription
         }
         guard Keychain.save(password, account: email) else { return "Couldn't save the password to the Keychain." }
-        if email != settings.email { Keychain.delete(account: settings.email) }
+        if email != settings.email {
+            Keychain.delete(account: settings.email)
+            disk.removeAll()
+            messages = []
+            folders = []
+        }
         settings.email = email
         showAccountSetup = false
         selectedFolder = "INBOX"
-        messages = []
-        connect(password: password)
-        if timer == nil { started = false; start() }
+        started = false
+        start()
         return nil
     }
 
     func signOut() {
         Keychain.delete(account: settings.email)
+        disk.removeAll()
+        started = false
         let old = service
         Task { await old?.close() }
         service = nil
@@ -173,6 +197,7 @@ final class MailStore {
             do {
                 folders = try await service.loadFolders()
                 markSpamRead()
+                downloadInbox()
                 if selectedFolder == nil || !folders.contains(where: { $0.name == selectedFolder }) {
                     selectedFolder = folders.first?.name
                 }
@@ -244,9 +269,33 @@ final class MailStore {
         detail = nil
         selection = []
         limit = 100
-        messages = listCache[selectedFolder ?? ""] ?? []
-        total = messages.count
+        let f = selectedFolder ?? ""
+        if let m = listCache[f] {
+            messages = m
+            total = m.count
+        } else {
+            let saved = disk.loadList(f)
+            messages = saved?.entries.map(\.summary) ?? []
+            total = saved?.total ?? 0
+        }
         loadList()
+    }
+
+    /// Fetches whole Inbox messages in the background, so they open at once, even offline.
+    private func downloadInbox() {
+        guard let service else { return }
+        Task {
+            do {
+                let n = try await service.downloadInbox { done, total in
+                    Task { @MainActor in
+                        self.status = "Downloading Inbox: \(done.formatted()) of \(total.formatted())"
+                    }
+                }
+                if n > 0 { status = "Inbox downloaded" }
+            } catch {
+                status = "Inbox download paused: \(error.localizedDescription)"
+            }
+        }
     }
 
     private func selectionChanged() {
@@ -526,7 +575,6 @@ final class MailStore {
 
     /// The junk rules changed: work out the verdicts again (the list re-checks each message).
     func rulesChanged() {
-        rulesVersion += 1
         if settings.useContacts && contacts.isEmpty && started { loadContacts(); return }
         if connected { loadList(quiet: true) }
     }

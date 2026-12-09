@@ -1,8 +1,10 @@
 import SwiftUI
 
 struct SidebarView: View {
+    /// Key in MailStore.collapsedFolders for the iCloud section itself.
+    static let sectionKey = "§iCloud"
+
     @Environment(MailStore.self) private var store
-    @State private var newMailbox = false
     @State private var newName = ""
     @State private var deleting: Folder?
     @State private var showSettings = false
@@ -10,26 +12,23 @@ struct SidebarView: View {
     var body: some View {
         @Bindable var store = store
         List(selection: $store.selectedFolder) {
-            Section("Mailboxes") {
+            // Everything is in iCloud: the standard mailboxes first, then yours
+            Section("iCloud", isExpanded: Binding(
+                get: { !store.collapsedFolders.contains(Self.sectionKey) },
+                set: { open in
+                    if open { store.collapsedFolders.remove(Self.sectionKey) } else { store.collapsedFolders.insert(Self.sectionKey) }
+                })) {
                 ForEach(store.folders.filter { $0.role != .other }) { FolderRow(folder: $0) }
-            }
-            let tree = FolderNode.tree(store.folders.filter { $0.role == .other })
-            if !tree.isEmpty {
-                Section("iCloud") {
-                    ForEach(tree) { FolderTreeRow(node: $0, deleting: $deleting) }
+                ForEach(FolderNode.tree(store.folders.filter { $0.role == .other })) {
+                    FolderTreeRow(node: $0, deleting: $deleting)
                 }
             }
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {
             HStack {
-                Button { newName = ""; newMailbox = true } label: { Label("New Mailbox", systemImage: "plus") }
-                    .labelStyle(.iconOnly)
-                    .help("New Mailbox")
+                Text(store.status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-                if !store.status.isEmpty {
-                    Text(store.status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
                 #if os(iOS)
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
                 #endif
@@ -39,7 +38,11 @@ struct SidebarView: View {
             .padding(.vertical, 8)
         }
         .navigationTitle("Mayl")
-        .alert("New Mailbox", isPresented: $newMailbox) {
+        .onChange(of: store.showNewMailbox) { _, show in if show { newName = "" } }
+        .contextMenu {
+            Button("New Mailbox…") { store.showNewMailbox = true }
+        }
+        .alert("New Mailbox", isPresented: $store.showNewMailbox) {
             TextField("Name", text: $newName)
             Button("Create") { store.createFolder(newName) }
             Button("Cancel", role: .cancel) {}

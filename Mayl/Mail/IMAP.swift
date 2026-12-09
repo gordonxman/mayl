@@ -462,6 +462,25 @@ actor IMAPSession {
         }
     }
 
+    /// The size of each message, for deciding what to download.
+    func sizes(_ uids: [Int], in folder: String) async throws -> [Int: Int] {
+        guard !uids.isEmpty else { return [:] }
+        return try await locked {
+            try await select(folder)
+            let ms = parseFetches(try await command("UID FETCH \(Self.uidSet(uids)) (UID RFC822.SIZE)"))
+            return Dictionary(ms.map { ($0.uid, $0.size) }, uniquingKeysWith: { a, _ in a })
+        }
+    }
+
+    /// Several whole messages in one go, without marking them read.
+    func fetchFull(_ uids: [Int], in folder: String) async throws -> [FetchedMessage] {
+        guard !uids.isEmpty else { return [] }
+        return try await locked {
+            try await select(folder)
+            return parseFetches(try await command("UID FETCH \(Self.uidSet(uids)) (UID FLAGS BODY.PEEK[])"))
+        }
+    }
+
     /// The whole message, without marking it read.
     func fetchFull(_ uid: Int, in folder: String) async throws -> FetchedMessage {
         try await locked {

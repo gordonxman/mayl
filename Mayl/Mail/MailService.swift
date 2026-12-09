@@ -1,6 +1,8 @@
 // Everything Mayl does with the iCloud account: folders, message lists (with the junk
-// filter applied), reading, filing, deleting and sending. Two IMAP connections: one for
-// lists, one for opening and changing messages, so clicking a message never waits on a sync.
+// filter applied), reading, filing, deleting and sending. Three IMAP connections: one for
+// lists, one for opening and changing messages (so clicking a message never waits on a
+// sync), and one for downloading the Inbox in the background. Lists, verdicts and message
+// contents are kept on disk (MailCache), so a restart picks up where it left off.
 import Foundation
 
 struct ListResult {
@@ -14,12 +16,14 @@ actor MailService {
     private let password: String
     private let lists: IMAPSession
     private let actions: IMAPSession
+    private let downloads: IMAPSession
+    nonisolated let disk: MailCache
     private(set) var folders: [Folder] = []
+    private var downloading = false
 
     private struct Cached {
         var summary: MessageSummary
-        let mail: Mail              // headers + text, kept to re-check when the rules change
-        var rulesVersion: Int
+        var rulesKey: String        // the rules its spam verdict was worked out with
     }
     private struct FolderCache {
         var validity: Int
@@ -29,17 +33,23 @@ actor MailService {
 
     /// How much of each message is read to list and classify it.
     private let previewBytes = 40_000
+    /// Inbox messages bigger than this are downloaded only when opened.
+    private let downloadLimit = 25_000_000
 
     init(email: String, password: String) {
         self.email = email
         self.password = password
         lists = IMAPSession(email: email, password: password)
         actions = IMAPSession(email: email, password: password)
+        downloads = IMAPSession(email: email, password: password)
+        disk = MailCache(account: email)
+        folders = disk.loadFolders()
     }
 
     func close() async {
         await lists.logout()
         await actions.logout()
+        await downloads.logout()
     }
 
     // MARK: Folders
@@ -60,6 +70,7 @@ actor MailService {
             a.role.order != b.role.order ? a.role.order < b.role.order
                 : a.name.localizedStandardCompare(b.name) == .orderedAscending
         }
+        disk.saveFolders(folders)
         return folders
     }
 
@@ -81,83 +92,157 @@ actor MailService {
 
     // MARK: Lists
 
-    /// The newest `limit` messages, newest first. In the Inbox, spam is marked read and
-    /// moved to the Junk mailbox (shown as Spam).
+    /// The newest `limit` messages, newest first. Spam found in the Inbox or your other
+    /// mailboxes is marked read and moved to the Junk mailbox (shown as Spam).
     func list(_ folder: String, limit: Int, rules: JunkRules) async throws -> ListResult {
         let (validity, uids) = try await lists.uids(in: folder)
-        var cache = caches[folder] ?? FolderCache(validity: validity)
+        var cache = caches[folder] ?? seed(folder, validity: validity)
         if cache.validity != validity { cache = FolderCache(validity: validity) }
         let present = Set(uids)
         cache.items = cache.items.filter { present.contains($0.key) }
 
         let window = Array(uids.suffix(limit))
-        let known = window.filter { cache.items[$0] != nil }
-        let missing = window.filter { cache.items[$0] == nil }.reversed()
-
-        // New messages, newest first, in batches
-        var batch: [Int] = []
-        for uid in missing {
-            batch.append(uid)
-            if batch.count == 40 || uid == missing.last {
-                for m in try await lists.fetchPartial(batch, in: folder, bytes: previewBytes) {
-                    if let c = makeCached(m) { cache.items[m.uid] = c }
-                }
-                batch.removeAll()
+        var fresh = Set<Int>()       // fetched just now, flags included
+        // Messages not yet listed: from disk if we have them, else their first part from iCloud
+        var toFetch: [Int] = []
+        for uid in window.reversed() where cache.items[uid] == nil {
+            if let raw = disk.raw(folder, validity: validity, uid: uid) {
+                cache.items[uid] = makeCached(uid: uid, raw: raw.data, flags: [], internalDate: nil, size: 0)
+            } else {
+                toFetch.append(uid)
+            }
+        }
+        for batch in stride(from: 0, to: toFetch.count, by: 40).map({ Array(toFetch[$0..<min($0 + 40, toFetch.count)]) }) {
+            for m in try await lists.fetchPartial(batch, in: folder, bytes: previewBytes) {
+                guard let body = m.body else { continue }
+                disk.save(body, folder: folder, validity: validity, uid: m.uid, full: m.size > 0 && body.count >= m.size)
+                cache.items[m.uid] = makeCached(uid: m.uid, raw: body, flags: m.flags, internalDate: m.internalDate, size: m.size)
+                fresh.insert(m.uid)
             }
         }
         // Flags may have changed elsewhere (read on the iPhone, say)
-        for (uid, flags) in try await lists.fetchFlags(known, in: folder) {
+        let stale = window.filter { cache.items[$0] != nil && !fresh.contains($0) }
+        for (uid, flags) in try await lists.fetchFlags(stale, in: folder) {
             cache.items[uid]?.summary.apply(flags: flags)
         }
-        // Junk verdicts, worked out again only when the rules changed
+        // Spam verdicts, worked out again only when the rules have changed
         let checkJunk = ![.junk, .trash, .sent, .drafts].contains(role(of: folder))
+        let key = rules.key
         for uid in window {
-            guard var c = cache.items[uid], c.rulesVersion != rules.version else { continue }
-            c.summary.junk = checkJunk ? Junk.verdict(c.mail, rules: rules) : nil
-            c.rulesVersion = rules.version
+            guard var c = cache.items[uid], c.rulesKey != key else { continue }
+            if checkJunk {
+                guard let raw = disk.raw(folder, validity: validity, uid: uid) else { continue }
+                c.summary.junk = Junk.verdict(Mail(raw: raw.data), rules: rules)
+            } else {
+                c.summary.junk = nil
+            }
+            c.rulesKey = key
             cache.items[uid] = c
         }
 
         var moved = 0
-        // All spam goes to Spam, read: from the Inbox and from any other mailbox of yours
         if checkJunk, let junkFolder = folderName(for: .junk) {
             let junk = window.filter { cache.items[$0]?.summary.junk != nil }
             if !junk.isEmpty {
                 try await lists.store(junk, in: folder, flags: "\\Seen", add: true)
                 try await lists.move(junk, from: folder, to: junkFolder)
                 for uid in junk { cache.items[uid] = nil }
+                disk.remove(junk, folder: folder, validity: validity)
                 caches[junkFolder] = nil
                 moved = junk.count
             }
         }
         caches[folder] = cache
-        let messages = window.reversed().compactMap { cache.items[$0]?.summary }
-        return ListResult(messages: messages, total: uids.count - moved, movedToJunk: moved)
+        let total = uids.count - moved
+        let shown = window.reversed().compactMap { cache.items[$0] }
+        disk.saveList(folder, MailCache.ListFile(validity: validity, total: total,
+                                                 entries: shown.map { .init(summary: $0.summary, rulesKey: $0.rulesKey) }))
+        disk.prune(folder, validity: validity, keep: present)
+        return ListResult(messages: shown.map(\.summary), total: total, movedToJunk: moved)
     }
 
-    private func makeCached(_ m: FetchedMessage) -> Cached? {
-        guard let body = m.body else { return nil }
-        let mail = Mail(raw: body)
+    /// The list saved last time, as a starting point (flags are refreshed from iCloud).
+    private func seed(_ folder: String, validity: Int) -> FolderCache {
+        var cache = FolderCache(validity: validity)
+        guard let saved = disk.loadList(folder), saved.validity == validity else { return cache }
+        for e in saved.entries { cache.items[e.summary.uid] = Cached(summary: e.summary, rulesKey: e.rulesKey) }
+        return cache
+    }
+
+    private func makeCached(uid: Int, raw: Data, flags: [String], internalDate: String?, size: Int) -> Cached {
+        let mail = Mail(raw: raw)
         let from = MailAddress.parse(mail.header("From")).first
         let to = MailAddress.parse(mail.header("To")).map { $0.name.isEmpty ? $0.addr : $0.name }
-        let (preview, attach) = TextTools.preview(raw: body)
+        let (preview, attach) = TextTools.preview(raw: raw)
         var s = MessageSummary(
-            uid: m.uid, fromName: from?.name ?? "", fromAddress: from?.addr ?? "",
+            uid: uid, fromName: from?.name ?? "", fromAddress: from?.addr ?? "",
             to: to.joined(separator: ", "), subject: mail.header("Subject"),
-            date: MailDate.parse(header: mail.header("Date")) ?? MailDate.parse(internal: m.internalDate) ?? Date(),
+            date: MailDate.parse(header: mail.header("Date")) ?? MailDate.parse(internal: internalDate) ?? Date(),
             seen: false, flagged: false, answered: false, forwarded: false,
-            preview: preview, hasAttachments: attach, junk: nil)
-        s.apply(flags: m.flags)
-        return Cached(summary: s, mail: mail, rulesVersion: -1)
+            preview: preview, hasAttachments: attach, size: size, junk: nil)
+        s.apply(flags: flags)
+        return Cached(summary: s, rulesKey: "")
+    }
+
+    // MARK: Downloading
+
+    /// Downloads every Inbox message we don't have whole yet (newest first, skipping very
+    /// large ones), so they open instantly and are there after a restart. `progress` gets
+    /// (done, total). Returns how many were downloaded; does nothing if already running.
+    func downloadInbox(progress: @escaping @Sendable (Int, Int) -> Void) async throws -> Int {
+        guard !downloading, let inbox = folderName(for: .inbox) else { return 0 }
+        downloading = true
+        defer { downloading = false }
+        let (validity, uids) = try await downloads.uids(in: inbox)
+        let needed = uids.reversed().filter { !disk.hasFull(inbox, validity: validity, uid: $0) }
+        guard !needed.isEmpty else { return 0 }
+        var sizes: [Int: Int] = [:]
+        for chunk in stride(from: 0, to: needed.count, by: 500).map({ Array(needed[$0..<min($0 + 500, needed.count)]) }) {
+            sizes.merge(try await downloads.sizes(chunk, in: inbox)) { a, _ in a }
+        }
+        let todo = needed.filter { (sizes[$0] ?? 0) <= downloadLimit }
+        var done = 0
+        var batch: [Int] = [], bytes = 0
+        func flush() async throws {
+            guard !batch.isEmpty else { return }
+            for m in try await downloads.fetchFull(batch, in: inbox) {
+                if let body = m.body { disk.save(body, folder: inbox, validity: validity, uid: m.uid, full: true) }
+            }
+            done += batch.count
+            progress(done, todo.count)
+            batch.removeAll()
+            bytes = 0
+        }
+        for uid in todo {
+            batch.append(uid)
+            bytes += sizes[uid] ?? 0
+            if batch.count >= 25 || bytes >= 4_000_000 { try await flush() }
+        }
+        try await flush()
+        return done
     }
 
     // MARK: Reading
 
     func message(_ uid: Int, in folder: String, rules: JunkRules, markRead: Bool) async throws -> MessageDetail {
-        let m = try await actions.fetchFull(uid, in: folder)
-        let raw = m.body ?? Data()
-        if markRead && !m.flags.contains(where: { $0.lowercased() == "\\seen" }) {
-            try await actions.store([uid], in: folder, flags: "\\Seen", add: true)
+        // Whole messages on disk open without the network
+        let saved = caches[folder] == nil ? disk.loadList(folder) : nil
+        let validity = caches[folder]?.validity ?? saved?.validity
+        let raw: Data
+        let flags: [String]
+        if let validity, let cached = disk.raw(folder, validity: validity, uid: uid), cached.full {
+            raw = cached.data
+            let s = caches[folder]?.items[uid]?.summary ?? saved?.entries.first { $0.summary.uid == uid }?.summary
+            flags = (s?.seen == true ? ["\\Seen"] : []) + (role(of: folder) == .drafts ? ["\\Draft"] : [])
+        } else {
+            let m = try await actions.fetchFull(uid, in: folder)
+            raw = m.body ?? Data()
+            flags = m.flags
+            if let validity, !raw.isEmpty { disk.save(raw, folder: folder, validity: validity, uid: uid, full: true) }
+        }
+        if markRead && !flags.contains(where: { $0.lowercased() == "\\seen" }) {
+            // Offline, it stays unread on iCloud until the next time; the message still opens
+            try? await actions.store([uid], in: folder, flags: "\\Seen", add: true)
             caches[folder]?.items[uid]?.summary.seen = true
         }
         let mail = Mail(raw: raw)
@@ -171,7 +256,7 @@ actor MailService {
             date: MailDate.parse(header: mail.header("Date")) ?? Date(),
             subject: mail.header("Subject"), messageID: mail.header("Message-ID"),
             references: mail.header("References"), body: ParsedBody(raw: raw), junk: junk,
-            isDraft: r == .drafts || m.flags.contains { $0.lowercased() == "\\draft" })
+            isDraft: r == .drafts || flags.contains { $0.lowercased() == "\\draft" })
     }
 
     // MARK: Changing
@@ -221,6 +306,7 @@ actor MailService {
         let (_, uids) = try await actions.uids(in: folder)
         try await actions.expunge(uids, in: folder)
         caches[folder] = nil
+        disk.removeMailbox(folder)
         return uids.count
     }
 
@@ -231,9 +317,11 @@ actor MailService {
     func deleteFolder(_ name: String) async throws {
         try await actions.delete(name)
         caches[name] = nil
+        disk.removeMailbox(name)
     }
 
     private func forget(_ uids: [Int], in folder: String) {
+        if let v = caches[folder]?.validity { disk.remove(uids, folder: folder, validity: v) }
         for uid in uids { caches[folder]?.items[uid] = nil }
     }
 

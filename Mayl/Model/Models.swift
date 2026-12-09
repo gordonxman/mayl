@@ -24,7 +24,7 @@ enum FolderRole: String, Codable, CaseIterable {
     }
 }
 
-struct Folder: Identifiable, Hashable {
+struct Folder: Identifiable, Hashable, Codable {
     let name: String
     let role: FolderRole
     var unseen: Int
@@ -66,7 +66,7 @@ struct Folder: Identifiable, Hashable {
     }
 }
 
-struct MessageSummary: Identifiable, Hashable {
+struct MessageSummary: Identifiable, Hashable, Codable {
     let uid: Int
     var fromName: String
     var fromAddress: String
@@ -79,6 +79,7 @@ struct MessageSummary: Identifiable, Hashable {
     var forwarded: Bool
     var preview: String
     var hasAttachments: Bool
+    var size = 0               // bytes, as iCloud reports it
     var junk: String?           // why the junk filter caught it, or nil
 
     var id: Int { uid }

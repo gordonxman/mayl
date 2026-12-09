@@ -44,6 +44,9 @@ struct MaylCommands: Commands {
             Button("Get New Mail") { store.refresh() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             Divider()
+            Button("New Mailbox…") { store.showNewMailbox = true }
+                .disabled(!store.connected)
+            Divider()
             if let junk = store.folders.first(where: { $0.role == .junk }) {
                 Button("Erase Spam Mail") { store.eraseFolder(junk.name) }
                     .keyboardShortcut("j", modifiers: [.command, .option])
