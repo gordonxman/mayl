@@ -1,5 +1,8 @@
 // Sends mail through iCloud's SMTP server (smtp.mail.me.com:587, STARTTLS, app-specific password).
 import Foundation
+import os
+
+let sendLog = Logger(subsystem: "local.mayl.app", category: "send")
 
 enum SMTPClient {
     static let host = "smtp.mail.me.com"
@@ -8,6 +11,7 @@ enum SMTPClient {
                      user: String, password: String) async throws {
         let s = LineStream(host: host, port: 587, tls: false)
         defer { Task { await s.close() } }
+        sendLog.info("SMTP: connecting, \(message.count) bytes for \(recipients.count) recipients")
 
         try await expect(s, [220])
         try await s.write("EHLO [127.0.0.1]\r\n")
@@ -21,6 +25,7 @@ enum SMTPClient {
         let auth = Data("\0\(user)\0\(password)".utf8).base64EncodedString()
         try await s.write("AUTH PLAIN \(auth)\r\n")
         let (code, _) = try await reply(s)
+        sendLog.info("SMTP: login \(code)")
         guard code == 235 else {
             throw MailError.login("iCloud wouldn't let Mayl send mail. Check your app-specific password in Settings.")
         }
@@ -36,6 +41,7 @@ enum SMTPClient {
         try await s.write(dotStuffed(message))
         try await s.write(".\r\n")
         try await expect(s, [250], context: "iCloud didn't accept the message")
+        sendLog.info("SMTP: accepted")
         try? await s.write("QUIT\r\n")
     }
 

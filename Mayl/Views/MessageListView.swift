@@ -47,6 +47,8 @@ struct MessageListView: View {
         .transaction { $0.animation = nil }
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { listTop = $0; lineUpHeader() }
         .onChange(of: rowTops) { _, _ in lineUpHeader() }
+        // The Delete key deletes the selected messages, as in Mail
+        .onDeleteCommand { store.delete(store.targets()) }
         .contextMenu(forSelectionType: Int.self) { uids in
             MessageMenu(uids: Array(uids))
         }
@@ -118,7 +120,9 @@ struct MessageListView: View {
     private var subtitle: String {
         let unread = store.currentFolder?.unseen ?? 0
         let n = store.total
-        return "\(n) message\(n == 1 ? "" : "s")" + (unread > 0 ? ", \(unread) unread" : "")
+        let counts = "\(n) message\(n == 1 ? "" : "s")" + (unread > 0 ? ", \(unread) unread" : "")
+        // Sending shows under the mailbox name too, where there's always room for it
+        return store.sending > 0 ? "Sending \(store.sending == 1 ? "1 message" : "\(store.sending) messages")…" : counts
     }
 
     private var eraseTitle: String {

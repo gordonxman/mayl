@@ -19,6 +19,8 @@ struct MessageDetailView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .toolbar { MessageToolbar() }
+        // Delete in the open message deletes it too
+        .onDeleteCommand { store.delete(store.targets()) }
     }
 }
 

@@ -1140,11 +1140,14 @@ final class MailStore {
             .filter { !$0.addr.contains("@") }
         if let b = bad.first { throw MailError.other("“\(b.addr)” isn't an email address.") }
         sending += 1
+        sendLog.info("Send: started")
         Task {
             defer { sending -= 1 }
             do {
                 try await deliver(out, draft: draft, service: service)
+                sendLog.info("Send: done")
             } catch {
+                sendLog.error("Send failed: \(error.localizedDescription, privacy: .public)")
                 // Nothing is lost: the message comes back to be sent again
                 let subject = draft.subject.isEmpty ? "your message" : "“\(draft.subject)”"
                 errorMessage = "Couldn't send \(subject): \(error.localizedDescription)"
