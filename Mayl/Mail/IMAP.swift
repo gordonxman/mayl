@@ -498,6 +498,23 @@ actor IMAPSession {
         }
     }
 
+    /// UIDs of messages whose headers or text contain `text` (any case), searched by iCloud.
+    func search(text: String, in folder: String) async throws -> [Int] {
+        try await locked {
+            try await select(folder)
+            // Sent as a literal, so any characters work; plain text again if the server
+            // doesn't take a charset
+            let rs: [IMAPResponse]
+            do {
+                rs = try await command("UID SEARCH CHARSET UTF-8 TEXT", literal: Data(text.utf8))
+            } catch MailError.server(let m) where text.allSatisfy(\.isASCII) {
+                _ = m
+                rs = try await command("UID SEARCH TEXT \(quote(text))")
+            }
+            return rs.filter { $0.keyword == "SEARCH" }.flatMap { $0.values.dropFirst().compactMap(\.int) }
+        }
+    }
+
     /// UIDs of the unread messages in the folder.
     func unseen(in folder: String) async throws -> [Int] {
         try await locked {

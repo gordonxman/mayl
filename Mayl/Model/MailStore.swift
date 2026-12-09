@@ -62,11 +62,18 @@ final class MailStore {
     var activity: String? {
         if sending > 0 { return "Sending" }
         if erasing { return "Deleting" }
+        if searching { return "Searching" }
         if loadingList { return "Checking Mail" }
         if downloading { return "Downloading" }
         return nil
     }
-    var search = ""
+    var search = "" {
+        didSet { if search != oldValue { searchChanged() } }
+    }
+    /// What iCloud found for `search` in the open mailbox (nil until it answers).
+    var searchResults: [MessageSummary]?
+    var searching = false
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
     var selection: Set<Int> = [] {
         didSet { if selection != oldValue { selectionChanged() } }
     }
@@ -103,11 +110,17 @@ final class MailStore {
     var visibleMessages: [MessageSummary] {
         let q = search.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return messages }
-        return messages.filter {
+        let local = messages.filter {
             $0.subject.localizedCaseInsensitiveContains(q) || $0.sender.localizedCaseInsensitiveContains(q)
                 || $0.fromAddress.localizedCaseInsensitiveContains(q) || $0.preview.localizedCaseInsensitiveContains(q)
                 || $0.to.localizedCaseInsensitiveContains(q)
         }
+        guard let found = searchResults else { return local }
+        // iCloud's results, plus loaded ones it missed; loaded copies win (they're current)
+        var byUID = Dictionary(found.map { ($0.uid, $0) }, uniquingKeysWith: { a, _ in a })
+        for m in local { byUID[m.uid] = m }
+        for m in messages where byUID[m.uid] != nil { byUID[m.uid] = m }
+        return byUID.values.sorted { $0.date > $1.date }
     }
 
     var canLoadMore: Bool { messages.count < total && search.isEmpty }
@@ -126,7 +139,31 @@ final class MailStore {
         return r
     }
 
-    func summary(_ uid: Int) -> MessageSummary? { messages.first { $0.uid == uid } }
+    func summary(_ uid: Int) -> MessageSummary? {
+        messages.first { $0.uid == uid } ?? searchResults?.first { $0.uid == uid }
+    }
+
+    /// Searches iCloud once typing pauses; the loaded list is filtered at once meanwhile.
+    private func searchChanged() {
+        searchTask?.cancel()
+        searchResults = nil
+        searching = false
+        let q = search.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty, let service, let folder = selectedFolder else { return }
+        searchTask = Task {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            searching = true
+            defer { if !Task.isCancelled { searching = false } }
+            do {
+                let found = try await service.search(q, in: folder)
+                guard !Task.isCancelled, selectedFolder == folder else { return }
+                searchResults = found
+            } catch {
+                if !Task.isCancelled { report(error) }
+            }
+        }
+    }
 
     // MARK: - Account
 
@@ -348,6 +385,7 @@ final class MailStore {
         detail = nil
         selection = []
         limit = 100
+        searchChanged()   // the search moves with you to the new mailbox
         let f = selectedFolder ?? ""
         if let m = listCache[f] {
             messages = m
@@ -410,6 +448,7 @@ final class MailStore {
 
     private func setLocal(_ uid: Int, _ change: (inout MessageSummary) -> Void) {
         if let i = messages.firstIndex(where: { $0.uid == uid }) { change(&messages[i]) }
+        if let i = searchResults?.firstIndex(where: { $0.uid == uid }) { change(&searchResults![i]) }
         if let f = selectedFolder { listCache[f] = messages }
         updateBadge()
     }
@@ -456,6 +495,7 @@ final class MailStore {
         let firstIndex = messages.firstIndex { gone.contains($0.uid) }
         let unread = messages.filter { gone.contains($0.uid) && !$0.seen }.count
         messages.removeAll { gone.contains($0.uid) }
+        searchResults?.removeAll { gone.contains($0.uid) }
         total = max(0, total - uids.count)
         if let f = selectedFolder {
             listCache[f] = messages

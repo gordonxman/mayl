@@ -169,6 +169,39 @@ actor MailService {
     }
 
     /// The list saved last time, as a starting point (flags are refreshed from iCloud).
+    // MARK: Searching
+
+    /// Asks iCloud for every message in the folder containing `text` (sender, recipients,
+    /// subject or body); returns the newest `limit`, newest first.
+    func search(_ text: String, in folder: String, limit: Int = 200) async throws -> [MessageSummary] {
+        let (validity, _) = try await actions.uids(in: folder)
+        let found = Array(try await actions.search(text: text, in: folder).sorted().suffix(limit))
+        guard !found.isEmpty else { return [] }
+        var cache = caches[folder] ?? seed(folder, validity: validity)
+        if cache.validity != validity { cache = FolderCache(validity: validity) }
+        var toFetch: [Int] = []
+        for uid in found where cache.items[uid] == nil {
+            if let raw = disk.raw(folder, validity: validity, uid: uid) {
+                cache.items[uid] = makeCached(uid: uid, raw: raw.data, flags: [], internalDate: nil, size: 0)
+            } else {
+                toFetch.append(uid)
+            }
+        }
+        for batch in stride(from: 0, to: toFetch.count, by: 40).map({ Array(toFetch[$0..<min($0 + 40, toFetch.count)]) }) {
+            for m in try await actions.fetchPartial(batch, in: folder, bytes: previewBytes) {
+                guard let body = m.body else { continue }
+                disk.save(body, folder: folder, validity: validity, uid: m.uid, full: m.size > 0 && body.count >= m.size)
+                cache.items[m.uid] = makeCached(uid: m.uid, raw: body, flags: m.flags, internalDate: m.internalDate, size: m.size)
+            }
+        }
+        // Read, flagged and replied marks as they are now
+        for (uid, flags) in try await actions.fetchFlags(found, in: folder) {
+            cache.items[uid]?.summary.apply(flags: flags)
+        }
+        caches[folder] = cache
+        return found.reversed().compactMap { cache.items[$0]?.summary }
+    }
+
     private func seed(_ folder: String, validity: Int) -> FolderCache {
         var cache = FolderCache(validity: validity)
         guard let saved = disk.loadList(folder), saved.validity == validity else { return cache }

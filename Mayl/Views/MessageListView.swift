@@ -38,7 +38,7 @@ struct MessageListView: View {
             MessageMenu(uids: Array(uids))
         }
         .overlay {
-            if store.visibleMessages.isEmpty && !store.loadingList {
+            if store.visibleMessages.isEmpty && !store.loadingList && !store.searching {
                 if store.search.isEmpty {
                     ContentUnavailableView("No Messages", systemImage: store.currentFolder?.icon ?? "tray")
                 } else {
