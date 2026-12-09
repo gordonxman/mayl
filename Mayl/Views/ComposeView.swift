@@ -208,6 +208,7 @@ private struct AddressField<Accessory: View>: View {
     @ViewBuilder var accessory: () -> Accessory
     @State private var highlighted = 0
     @State private var dismissed = false
+    @State private var keyMonitor = KeyMonitor()
 
     init(label: String, text: Binding<String>, field: ComposeView.Field,
          focus: FocusState<ComposeView.Field?>.Binding,
@@ -244,31 +245,19 @@ private struct AddressField<Accessory: View>: View {
                 .textInputAutocapitalization(.never)
                 #endif
                 .onChange(of: text) { _, _ in highlighted = 0; dismissed = false }
-                .onKeyPress(.downArrow) {
-                    guard !list.isEmpty else { return .ignored }
-                    highlighted = min(highlighted + 1, list.count - 1)
-                    return .handled
+                #if os(macOS)
+                // The text field takes the arrow keys and Return itself, so watch for them first
+                .onChange(of: list.isEmpty, initial: true) { _, empty in
+                    if empty { stopKeys() } else { startKeys() }
                 }
-                .onKeyPress(.upArrow) {
-                    guard !list.isEmpty else { return .ignored }
-                    highlighted = max(highlighted - 1, 0)
-                    return .handled
-                }
-                .onKeyPress(.return) {
-                    guard list.indices.contains(highlighted) else { return .ignored }
-                    choose(list[highlighted])
-                    return .handled
-                }
-                .onKeyPress(.tab) {
-                    guard list.indices.contains(highlighted) else { return .ignored }
-                    choose(list[highlighted])
-                    return .handled
-                }
-                .onKeyPress(.escape) {
-                    guard !list.isEmpty else { return .ignored }
-                    dismissed = true
-                    return .handled
-                }
+                .onDisappear { stopKeys() }
+                #else
+                .onKeyPress(.downArrow) { move(1) }
+                .onKeyPress(.upArrow) { move(-1) }
+                .onKeyPress(.return) { pick() }
+                .onKeyPress(.tab) { pick() }
+                .onKeyPress(.escape) { dismiss() }
+                #endif
             accessory()
         }
         .padding(.horizontal, 14)
@@ -307,6 +296,51 @@ private struct AddressField<Accessory: View>: View {
         .zIndex(list.isEmpty ? 0 : 10)
     }
 
+    private func move(_ by: Int) -> KeyPress.Result {
+        let list = suggestions
+        guard !list.isEmpty else { return .ignored }
+        highlighted = min(max(highlighted + by, 0), list.count - 1)
+        return .handled
+    }
+
+    private func pick() -> KeyPress.Result {
+        let list = suggestions
+        guard list.indices.contains(highlighted) else { return .ignored }
+        choose(list[highlighted])
+        return .handled
+    }
+
+    private func dismiss() -> KeyPress.Result {
+        guard !suggestions.isEmpty else { return .ignored }
+        dismissed = true
+        return .handled
+    }
+
+    #if os(macOS)
+    /// While suggestions show: ↓ ↑ move, Return or Tab picks, Esc hides them.
+    private func startKeys() {
+        guard keyMonitor.token == nil else { return }
+        let field = self
+        keyMonitor.token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard field.focus.wrappedValue == field.field else { return event }
+            let result: KeyPress.Result
+            switch event.keyCode {
+            case 125: result = field.move(1)
+            case 126: result = field.move(-1)
+            case 36, 76, 48: result = field.pick()
+            case 53: result = field.dismiss()
+            default: return event
+            }
+            return result == .handled ? nil : event
+        }
+    }
+
+    private func stopKeys() {
+        if let t = keyMonitor.token { NSEvent.removeMonitor(t) }
+        keyMonitor.token = nil
+    }
+    #endif
+
     /// Replaces what's being typed with the person, ready for the next address.
     private func choose(_ p: Person) {
         var parts = text.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
@@ -316,4 +350,9 @@ private struct AddressField<Accessory: View>: View {
         text = parts.joined(separator: ", ") + ", "
         highlighted = 0
     }
+}
+
+/// Holds an NSEvent monitor for a view (a class, so the view can change it).
+final class KeyMonitor {
+    var token: Any?
 }

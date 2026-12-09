@@ -192,18 +192,33 @@ final class MailStore {
                 || p.name.lowercased().split(separator: " ").contains { $0.hasPrefix(q) }
                 || p.name.lowercased().hasPrefix(q)
         }
-        let mail = (messages + listCache.values.joined()).sorted { $0.date > $1.date }
-            .map { Person(name: $0.fromName, address: $0.fromAddress.lowercased()) }
+        // How much you use each address: mail you've sent to it counts most, then mail from it
+        var uses: [String: Int] = [:]
+        let mail = messages + listCache.values.joined()
+        for m in mail { uses[m.fromAddress.lowercased(), default: 0] += 1 }
+        for (a, n) in recipientCounts { uses[a, default: 0] += n * 5 }
+        let fromMail = mail.map { Person(name: $0.fromName, address: $0.fromAddress.lowercased()) }
             .filter { !forgottenRecipients.contains($0.address) }
-        var seen = excluding.union(myAddresses)
-        var out: [Person] = []
-        for p in (contactPeople ?? []) + mail where out.count < limit {
+        // Yourself included: people do write to themselves
+        var seen = excluding
+        var found: [Person] = []
+        for p in (contactPeople ?? []) + fromMail {
             guard p.address.contains("@"), !seen.contains(p.address), matches(p) else { continue }
             seen.insert(p.address)
-            out.append(p)
+            found.append(p)
         }
-        return out
+        // Most used first, so the one picked by Return is the one you probably want
+        return Array(found.enumerated().sorted { a, b in
+            let ua = uses[a.element.address] ?? 0, ub = uses[b.element.address] ?? 0
+            return ua != ub ? ua > ub : a.offset < b.offset
+        }.map(\.element).prefix(limit))
     }
+
+    /// How many messages you've sent to each address (for ranking suggestions).
+    var recipientCounts: [String: Int] = (UserDefaults.standard.dictionary(forKey: "recipientCounts") as? [String: Int]) ?? [:] {
+        didSet { UserDefaults.standard.set(recipientCounts, forKey: "recipientCounts") }
+    }
+
     @ObservationIgnored private var listTask: Task<Void, Never>?
     @ObservationIgnored private var detailTask: Task<Void, Never>?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
@@ -1021,6 +1036,7 @@ final class MailStore {
         sending += 1
         defer { sending -= 1 }
         try await service.send(out)
+        for a in out.recipients { recipientCounts[a.lowercased(), default: 0] += 1 }
         if let folder = draft.originalFolder, let uid = draft.originalUID, folder == selectedFolder {
             switch draft.kind {
             case .reply, .replyAll: setLocal(uid) { $0.answered = true }
