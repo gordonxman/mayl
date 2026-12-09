@@ -10,7 +10,7 @@ struct MessageListView: View {
         @Bindable var store = store
         List(selection: $store.selection) {
             ForEach(store.visibleMessages) { m in
-                MessageRow(message: m, role: store.currentRole)
+                MessageRow(message: m, role: store.currentRole, size: store.settings.fontSize)
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
                         rowTops[m.uid] = y
                     }
@@ -142,6 +142,7 @@ private struct EraseBar: View {
 struct MessageRow: View {
     let message: MessageSummary
     let role: FolderRole
+    var size: CGFloat = 13
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
@@ -162,24 +163,24 @@ struct MessageRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(who)
-                        .font(.body.weight(message.seen ? .medium : .bold))
+                        .font(.system(size: size, weight: message.seen ? .semibold : .bold))
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if message.hasAttachments {
                         Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
                     }
                     Text(MessageRow.shortDate(message.date))
-                        .font(.subheadline)
+                        .font(.system(size: size))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
                 HStack(alignment: .firstTextBaseline) {
                     Text(message.subject.isEmpty ? "(No Subject)" : message.subject)
-                        .font(.subheadline)
+                        .font(.system(size: size))
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if let mailbox = message.mailbox {
-                        Text(mailbox).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(mailbox).font(.system(size: size - 2)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     if message.flagged {
                         Image(systemName: "flag.fill").font(.caption).foregroundStyle(.orange)
@@ -189,12 +190,12 @@ struct MessageRow: View {
                 // stale height for a row whose content changes, cutting it off)
                 if let junk = message.junk, role != .junk {
                     Text("Spam: " + junk)
-                        .font(.subheadline)
+                        .font(.system(size: size))
                         .foregroundStyle(.brown)
                         .lineLimit(2, reservesSpace: true)
                 } else {
                     Text(message.preview)
-                        .font(.subheadline)
+                        .font(.system(size: size))
                         .foregroundStyle(.secondary)
                         .lineLimit(2, reservesSpace: true)
                 }

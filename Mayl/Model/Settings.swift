@@ -45,6 +45,7 @@ struct AppSettings: Codable, Equatable {
     var useAppleBlocklist = true    // Mac: also treat Apple Mail's blocked senders as blocked
     var useContacts = true          // never filter people in Contacts
     var unusedRecipients: [String] = []   // your addresses you don't use: mail sent to them is junk
+    var fontSize = 13.0             // the message list, the message header and message text
 
     init() {}
 
@@ -59,6 +60,7 @@ struct AppSettings: Codable, Equatable {
         useAppleBlocklist = try c.decodeIfPresent(Bool.self, forKey: .useAppleBlocklist) ?? d.useAppleBlocklist
         useContacts = try c.decodeIfPresent(Bool.self, forKey: .useContacts) ?? d.useContacts
         unusedRecipients = try c.decodeIfPresent([String].self, forKey: .unusedRecipients) ?? d.unusedRecipients
+        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? d.fontSize
     }
 
     var fromAddress: String {

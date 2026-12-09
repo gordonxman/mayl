@@ -5,6 +5,7 @@ struct SettingsView: View {
         #if os(macOS)
         TabView {
             AccountSettings().tabItem { Label("Account", systemImage: "at") }
+            ViewingSettings().tabItem { Label("Viewing", systemImage: "textformat.size") }
             JunkSettings().tabItem { Label("Spam", systemImage: "xmark.bin") }
             SenderSettings().tabItem { Label("Senders", systemImage: "person.crop.circle.badge.xmark") }
         }
@@ -12,6 +13,7 @@ struct SettingsView: View {
         #else
         List {
             NavigationLink("Account") { AccountSettings() }
+            NavigationLink("Viewing") { ViewingSettings() }
             NavigationLink("Spam") { JunkSettings() }
             NavigationLink("Blocked & Allowed Senders") { SenderSettings() }
         }
@@ -44,6 +46,40 @@ private struct AccountSettings: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Account")
+    }
+}
+
+private struct ViewingSettings: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        @Bindable var store = store
+        Form {
+            Section {
+                HStack {
+                    Image(systemName: "textformat.size.smaller")
+                    Slider(value: $store.settings.fontSize, in: 11...20, step: 1)
+                    Image(systemName: "textformat.size.larger")
+                }
+                Text("\(Int(store.settings.fontSize)) point")
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Alli Black").font(.system(size: store.settings.fontSize, weight: .bold))
+                    Text("Subject of the message").font(.system(size: store.settings.fontSize))
+                    Text("The first lines of the message appear here…")
+                        .font(.system(size: store.settings.fontSize)).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+                Button("Use Standard Size") { store.settings.fontSize = 13 }
+                    .disabled(store.settings.fontSize == 13)
+            } header: {
+                Text("Text Size")
+            } footer: {
+                Text("For the message list, the message header and message text.")
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Viewing")
     }
 }
 

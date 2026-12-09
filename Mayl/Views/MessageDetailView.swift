@@ -74,7 +74,7 @@ private struct MessageContent: View {
                 attachments
             }
             Divider()
-            MessageWebView(html: html) { url in
+            MessageWebView(html: html, zoom: store.settings.fontSize / 13) { url in
                 if url.scheme?.lowercased() == "mailto" {
                     let addr = (url.absoluteString.dropFirst(7).split(separator: "?").first.map(String.init) ?? "")
                     store.compose(to: addr.removingPercentEncoding ?? addr)
@@ -92,8 +92,9 @@ private struct MessageContent: View {
             Avatar(name: detail.sender, address: detail.fromAddress)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 20) {
+                    // The same sizes as the message list
                     AddressChip(name: detail.fromName, address: detail.fromAddress,
-                                font: .title3.weight(.semibold), color: .primary)
+                                font: .system(size: size, weight: .bold), color: .primary)
                     Spacer()
                     Label(mailboxName, systemImage: "folder")
                         .foregroundStyle(.secondary)
@@ -109,6 +110,7 @@ private struct MessageContent: View {
                 }
             }
         }
+        .font(.system(size: size))
         .padding(.horizontal, 18)
         .padding(.vertical, 6)
         // Ends on the same line as the first message row (taller only if there's more to show)
@@ -123,12 +125,14 @@ private struct MessageContent: View {
             Text(label).padding(.trailing, 8)
             ForEach(Array(people.enumerated()), id: \.offset) { i, p in
                 HStack(spacing: 0) {
-                    AddressChip(name: p.name, address: p.addr)
+                    AddressChip(name: p.name, address: p.addr, font: .system(size: size))
                     if i < people.count - 1 { Text(",").foregroundStyle(.secondary) }
                 }
             }
         }
     }
+
+    private var size: CGFloat { store.settings.fontSize }
 
     /// "Inbox - iCloud", as in Mail.
     private var mailboxName: String {
@@ -343,6 +347,8 @@ typealias PlatformViewRepresentable = UIViewRepresentable
 
 struct MessageWebView: PlatformViewRepresentable {
     let html: String
+    /// The Text Size setting, relative to the standard size.
+    var zoom: Double = 1
     let openLink: (URL) -> Void
 
     final class Coordinator: NSObject, WKNavigationDelegate {
@@ -373,6 +379,7 @@ struct MessageWebView: PlatformViewRepresentable {
 
     private func update(_ web: WKWebView, _ context: Context) {
         context.coordinator.openLink = openLink
+        if web.pageZoom != zoom { web.pageZoom = zoom }
         guard context.coordinator.lastHTML != html else { return }
         context.coordinator.lastHTML = html
         web.loadHTMLString(html, baseURL: nil)
