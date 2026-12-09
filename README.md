@@ -12,7 +12,7 @@ It's written entirely in Swift (its own IMAP and SMTP client, no Python), so the
 
 ## Mail
 
-- **Mailboxes:** Inbox, Drafts, Sent, Spam, Bin and Archive, then your own iCloud mailboxes. Unread counts are shown, and the Dock badge shows unread Inbox mail.
+- **Mailboxes:** Inbox, Drafts, Sent, Spam, Bin and Archive, then your own iCloud mailboxes. Mailboxes inside other mailboxes are shown beneath them; click the arrow to close or open a group, and Mayl remembers which are closed. Unread counts are shown, and the Dock badge shows unread Inbox mail.
 - **Filing:** drag messages onto a mailbox, or use **Move To** (toolbar, right-click), **Archive** (⌃⌘A) or **Delete** (⌘⌫). Delete moves mail to Bin; deleting in Bin removes it for good. Use **+** at the bottom of the sidebar to create a mailbox, and right-click a mailbox to delete it.
 - **Reading:** HTML mail is shown with scripts off, and links open in your browser. Click an attachment to Quick Look it, or right-click it to save or share it.
 - **Writing:** **New Message** (⌘N), **Reply** (⌘R), **Reply All** (⇧⌘R) and **Forward** (⇧⌘F) each open their own window. Forwarding includes the original's attachments. **Send** with ⇧⌘D, **Save Draft** with ⌘S. Drafts can be reopened from the Drafts mailbox with **Continue Editing**.
@@ -24,6 +24,7 @@ Mayl calls junk mail **Spam**. It's kept in iCloud's Junk mailbox, so Apple Mail
 
 Each message is checked in the same order as in Spamalot: always allowed, blocked (your list, plus Apple Mail's blocked senders on a Mac), sent to an address you don't use, in your Contacts, then the filter score.
 
+- **Everything in Spam is read.** Anything unread in Spam, including mail iCloud's own filter puts there, is marked read each time Mayl checks for mail.
 - **All spam is marked as read and moved to Spam**: from the Inbox and from your other mailboxes (not Sent, Drafts or Bin). It's checked whenever a mailbox's list loads: the newest 100 messages, plus more if you click **Load More Messages**.
 - Open a spam message to see a banner saying why it was caught. Remote images aren't loaded unless you click **Load Images**, so the sender can't see that you opened it.
 - **Move to Spam** (⇧⌘J, or drag a message onto Spam) marks the message read, moves it, and blocks the sender. You can turn off the blocking in Settings. **Not Spam** moves the message back to the Inbox and always allows the sender.

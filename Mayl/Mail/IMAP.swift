@@ -434,6 +434,15 @@ actor IMAPSession {
         }
     }
 
+    /// UIDs of the unread messages in the folder.
+    func unseen(in folder: String) async throws -> [Int] {
+        try await locked {
+            try await select(folder)
+            let rs = try await command("UID SEARCH UNSEEN")
+            return rs.filter { $0.keyword == "SEARCH" }.flatMap { $0.values.dropFirst().compactMap(\.int) }
+        }
+    }
+
     /// Flags, dates and the first `bytes` of each message (enough to list and classify it).
     func fetchPartial(_ uids: [Int], in folder: String, bytes: Int) async throws -> [FetchedMessage] {
         guard !uids.isEmpty else { return [] }

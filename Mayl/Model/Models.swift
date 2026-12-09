@@ -53,11 +53,6 @@ struct Folder: Identifiable, Hashable {
         }
     }
 
-    var depth: Int {
-        guard role == .other, let d = delimiter, !d.isEmpty else { return 0 }
-        return name.components(separatedBy: d).count - 1
-    }
-
     var icon: String {
         switch role {
         case .inbox: return "tray"

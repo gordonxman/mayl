@@ -22,6 +22,10 @@ final class MailStore {
 
     // Mailboxes and messages
     var folders: [Folder] = []
+    /// Mailboxes whose sub-mailboxes are hidden in the sidebar (full paths), kept between launches.
+    var collapsedFolders = Set(UserDefaults.standard.stringArray(forKey: "collapsedFolders") ?? []) {
+        didSet { UserDefaults.standard.set(collapsedFolders.sorted(), forKey: "collapsedFolders") }
+    }
     var selectedFolder: String? = "INBOX" {
         didSet { if selectedFolder != oldValue { folderChanged() } }
     }
@@ -168,6 +172,7 @@ final class MailStore {
         Task {
             do {
                 folders = try await service.loadFolders()
+                markSpamRead()
                 if selectedFolder == nil || !folders.contains(where: { $0.name == selectedFolder }) {
                     selectedFolder = folders.first?.name
                 }
@@ -177,6 +182,25 @@ final class MailStore {
             }
         }
         loadList(quiet: quiet)
+    }
+
+    /// Spam is always read: anything unread in it (iCloud's own filter puts mail there too)
+    /// is marked read whenever Mayl checks for mail.
+    private func markSpamRead() {
+        guard let service, let spam = folders.first(where: { $0.role == .junk }), spam.unseen > 0 else { return }
+        Task {
+            do {
+                _ = try await service.markAllRead(in: spam.name)
+                adjustUnread(spam.name, by: -spam.unseen)
+                if selectedFolder == spam.name {
+                    for i in messages.indices { messages[i].seen = true }
+                    listCache[spam.name] = messages
+                    loadList(quiet: true)
+                }
+            } catch {
+                report(error)
+            }
+        }
     }
 
     private func refreshFolderCounts() {

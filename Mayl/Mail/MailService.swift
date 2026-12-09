@@ -187,6 +187,13 @@ actor MailService {
         }
     }
 
+    /// Marks everything unread in the folder as read (used for Spam). Returns how many.
+    func markAllRead(in folder: String) async throws -> Int {
+        let uids = try await actions.unseen(in: folder)
+        try await setFlag("\\Seen", true, uids: uids, in: folder)
+        return uids.count
+    }
+
     func move(_ uids: [Int], from folder: String, to dest: String) async throws {
         guard folder != dest else { return }
         try await actions.move(uids, from: folder, to: dest)

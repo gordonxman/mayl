@@ -13,15 +13,10 @@ struct SidebarView: View {
             Section("Mailboxes") {
                 ForEach(store.folders.filter { $0.role != .other }) { FolderRow(folder: $0) }
             }
-            let others = store.folders.filter { $0.role == .other }
-            if !others.isEmpty {
+            let tree = FolderNode.tree(store.folders.filter { $0.role == .other })
+            if !tree.isEmpty {
                 Section("iCloud") {
-                    ForEach(others) { f in
-                        FolderRow(folder: f)
-                            .contextMenu {
-                                Button("Delete Mailbox…", role: .destructive) { deleting = f }
-                            }
-                    }
+                    ForEach(tree) { FolderTreeRow(node: $0, deleting: $deleting) }
                 }
             }
         }
@@ -70,11 +65,11 @@ struct SidebarView: View {
 private struct FolderRow: View {
     @Environment(MailStore.self) private var store
     let folder: Folder
+    var title: String?
     @State private var targeted = false
 
     var body: some View {
-        Label(folder.displayName, systemImage: folder.icon)
-            .padding(.leading, CGFloat(folder.depth) * 12)
+        Label(title ?? folder.displayName, systemImage: folder.icon)
             .badge(badge)
             .tag(folder.name)
             .dropDestination(for: String.self) { items, _ in
@@ -88,6 +83,76 @@ private struct FolderRow: View {
         case .drafts: return folder.total
         case .sent, .trash, .archive: return 0
         default: return folder.unseen
+        }
+    }
+}
+
+/// A mailbox and the mailboxes inside it ("Investments" holds "Investments/Beam").
+struct FolderNode: Identifiable {
+    let id: String               // the full path
+    let name: String             // the last part, as shown
+    var folder: Folder?          // nil for a parent that only exists as a path
+    var children: [FolderNode] = []
+
+    static func tree(_ folders: [Folder]) -> [FolderNode] {
+        var roots: [FolderNode] = []
+        for f in folders.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
+            let d = f.delimiter ?? ""
+            let parts = d.isEmpty ? [f.name] : f.name.components(separatedBy: d)
+            insert(f, parts: parts[...], path: "", delimiter: d, into: &roots)
+        }
+        return roots
+    }
+
+    private static func insert(_ f: Folder, parts: ArraySlice<String>, path: String, delimiter: String,
+                               into nodes: inout [FolderNode]) {
+        guard let first = parts.first else { return }
+        let id = path.isEmpty ? first : path + delimiter + first
+        let i = nodes.firstIndex { $0.id == id } ?? {
+            nodes.append(FolderNode(id: id, name: first))
+            return nodes.count - 1
+        }()
+        if parts.count == 1 {
+            nodes[i].folder = f
+        } else {
+            insert(f, parts: parts.dropFirst(), path: id, delimiter: delimiter, into: &nodes[i].children)
+        }
+    }
+}
+
+/// One mailbox, with a disclosure arrow when it has mailboxes inside it.
+private struct FolderTreeRow: View {
+    @Environment(MailStore.self) private var store
+    let node: FolderNode
+    @Binding var deleting: Folder?
+
+    var body: some View {
+        if node.children.isEmpty {
+            row
+        } else {
+            DisclosureGroup(isExpanded: Binding(
+                get: { !store.collapsedFolders.contains(node.id) },
+                set: { open in
+                    if open { store.collapsedFolders.remove(node.id) } else { store.collapsedFolders.insert(node.id) }
+                })) {
+                ForEach(node.children) { child in
+                    AnyView(FolderTreeRow(node: child, deleting: $deleting))
+                }
+            } label: {
+                row
+            }
+        }
+    }
+
+    @ViewBuilder private var row: some View {
+        if let f = node.folder {
+            FolderRow(folder: f, title: node.name)
+                .contextMenu {
+                    Button("Delete Mailbox…", role: .destructive) { deleting = f }
+                }
+        } else {
+            Label(node.name, systemImage: "folder")
+                .foregroundStyle(.secondary)
         }
     }
 }
